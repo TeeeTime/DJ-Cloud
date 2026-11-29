@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Play, Pause, Ban, Download, Pencil, Trash, Search, MoreHorizontal, ArrowUpDown, ChevronUp, ChevronDown, Menu, Loader2, AlertCircle } from "lucide-react";
+import { Play, Pause, Ban, Download, Pencil, Trash, Search, MoreHorizontal, ArrowUpDown, ChevronUp, ChevronDown, Menu, Loader2, AlertCircle, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -63,6 +63,22 @@ export function LibraryView() {
       setDownloadError(err instanceof ApiError ? err.message : "Download failed. Please try again.");
     } finally {
       setDownloadingTrackId(null);
+    }
+  };
+
+  const [reanalyzingTrackId, setReanalyzingTrackId] = useState<number | null>(null);
+  const [reanalyzeError, setReanalyzeError] = useState<string | null>(null);
+
+  const handleReanalyzeTrack = async (track: Track) => {
+    if (!token) return;
+    setReanalyzingTrackId(track.id);
+    setReanalyzeError(null);
+    try {
+      await tracksApi.reanalyze(track.id, token);
+    } catch (err) {
+      setReanalyzeError(err instanceof ApiError ? err.message : "Reanalysis failed. Please try again.");
+    } finally {
+      setReanalyzingTrackId(null);
     }
   };
 
@@ -143,6 +159,13 @@ export function LibraryView() {
             </div>
           )}
 
+          {reanalyzeError && (
+            <div className="mb-6 flex items-center gap-2 text-sm text-red-400 border border-red-950 bg-red-950/20 rounded-lg px-4 py-3">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              {reanalyzeError}
+            </div>
+          )}
+
           {/* Table */}
           <div className="rounded-xl border border-zinc-900 bg-black/50 ambient-surface-card overflow-hidden w-full">
             <Table className="table-fixed w-full">
@@ -214,7 +237,7 @@ export function LibraryView() {
                     </TableCell>
                     <TableCell className="font-medium min-w-0">
                       <div className="flex items-center gap-3 min-w-0">
-                        <TrackThumbnail src={track.coverUrl} trackId={track.id} />
+                        <TrackThumbnail trackId={track.id} coverVersion={track.coverVersion} />
                         <div className="min-w-0 flex-1">
                           <span
                             className={`block truncate text-sm ${currentTrack?.id === track.id ? 'text-white' : 'text-zinc-200'}`}
@@ -280,6 +303,18 @@ export function LibraryView() {
                           {canUpload && (
                             <>
                               <DropdownMenuSeparator className="bg-zinc-800 my-1" />
+                              <DropdownMenuItem
+                                onClick={() => handleReanalyzeTrack(track)}
+                                disabled={reanalyzingTrackId === track.id}
+                                className="focus:!bg-zinc-800 focus:!text-white hover:!bg-zinc-800 hover:!text-white cursor-pointer rounded-md py-2"
+                              >
+                                {reanalyzingTrackId === track.id ? (
+                                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                                ) : (
+                                  <RefreshCw className="w-4 h-4 mr-2" />
+                                )}
+                                <span className="text-sm">Reanalyze</span>
+                              </DropdownMenuItem>
                               <DropdownMenuItem
                                 onClick={() => {
                                   setTrackToEdit(track);

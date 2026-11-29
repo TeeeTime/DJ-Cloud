@@ -262,7 +262,8 @@ Response `200`:
       "addedAt": "2026-08-28T23:11:12.605Z",
       "status": "READY",
       "artists": ["Artist One", "Artist Two"],
-      "genres": ["Tech House", "Deep House"]
+      "genres": ["Tech House", "Deep House"],
+      "coverVersion": 0
     }
   ],
   "page": 0,
@@ -282,6 +283,10 @@ associations use the ids returned by the artist endpoints below, not names — s
 `genres` is the same idea, for a track's up to 3 genres — a flat list of genre names, edited via
 `genreIds` using the ids returned by the genre endpoints below — see `PUT /api/tracks/{id}`.
 
+`coverVersion` changes (to a larger number) every time the track's cover art is replaced or removed via
+`PUT`/`DELETE /api/tracks/{id}/cover`; `0` means it was never changed since upload. Pass it as `?v=` to
+`GET /api/tracks/{id}/cover` so the image can be cached — see there.
+
 ---
 
 ## `GET /api/tracks/{id}`
@@ -289,6 +294,24 @@ associations use the ids returned by the artist endpoints below, not names — s
 **Public.** Fetch a single track.
 
 Response `200`: same shape as one `content` entry above. `404` if no track has that id.
+
+---
+
+## `GET /api/tracks/batch`
+
+**Public.** Current state of several tracks at once — meant for re-checking just the tracks that are still
+`QUEUED`/`PROCESSING` instead of re-fetching a whole listing.
+
+Query params:
+
+| param | notes                                                        |
+|-------|---------------------------------------------------------------|
+| `ids` | required, comma-separated track ids (at most 200)            |
+
+Response `200`: a JSON array of track objects, same shape as one `content` entry of `GET /api/tracks`,
+in no particular order. Ids that don't exist (e.g. deleted in the meantime) are left out, not an error.
+
+`400` if `ids` is missing or has more than 200 entries.
 
 ---
 
@@ -313,7 +336,8 @@ Response `200`:
       "artists": ["Artist One"],
       "addedAt": "2026-08-29T14:03:11.123Z",
       "isNew": true,
-      "status": "READY"
+      "status": "READY",
+      "coverVersion": 0
     }
   ],
   "newCount": 12
@@ -325,6 +349,8 @@ Response `200`:
 
 `status` is the same `TrackStatus` enum as `GET /api/tracks` (`QUEUED`, `PROCESSING`, `READY`, `FAILED`) —
 a recently-added track can be any of these, since it may still be going through analysis.
+
+`coverVersion` is the same as in `GET /api/tracks`.
 
 `newCount` is the *total* number of new tracks, independent of `limit` — it can exceed `tracks.length` when
 there are more new tracks than fit in the response; every entry in `tracks` is still guaranteed to be one
@@ -387,15 +413,26 @@ included on every entry so every client can render the same track names, regardl
 `?token=...` in place of the `Authorization` header, since `<img>` tags can't set one either.
 
 Reads the embedded cover art straight out of the track's audio file (ID3 `APIC`/similar tag) and streams
-it back. Nothing is cached, resized, or persisted separately — every call re-reads the tag from the file
-on disk. There's no fallback image; a frontend should show its own placeholder on `404`.
+it back. There's no separate cover storage. There's no fallback image; a frontend should show its own
+placeholder on `404`.
 
-Response `200`: the raw image bytes, `Content-Type` taken from the tag itself (typically `image/jpeg` or
-`image/png`).
+Query params (both optional):
+
+| param  | notes                                                                                              |
+|--------|------------------------------------------------------------------------------------------------------|
+| `size` | one of `64`, `128`, `512`. Downscales the image to fit within `size`×`size` (aspect ratio kept), re-encoded as JPEG. Images already that small, or in a format the server can't decode, are returned as-is. Resized results are cached in server memory. `400` on any other value. |
+| `v`    | the track's `coverVersion` (see `GET /api/tracks`). Makes the response cacheable for good: `Cache-Control: private, max-age=31536000, immutable`. A changed cover gets a new version, so clients just request the new URL. |
+
+Without `v` the response is `Cache-Control: private, no-cache`, and without `size` the original bytes are
+re-read from the file on every call.
+
+Response `200`: the image bytes, `Content-Type` `image/jpeg` when resized, otherwise taken from the tag
+itself (typically `image/jpeg` or `image/png`).
 
 `401` if neither a valid `Authorization` header nor a valid, unexpired media token query param is present.
 
-`404` if the track doesn't exist, has no file on disk, or the file has no embedded artwork.
+`404` if the track doesn't exist, has no file on disk, or the file has no embedded artwork. When `v` is
+given, a "no artwork" `404` is cacheable for a day (`private, max-age=86400`).
 
 ---
 
@@ -470,16 +507,17 @@ source's native sample rate and bit depth), and re-validated before it replaces 
 streaming preview is generated from the cleaned file, then BPM is detected, then musical key is detected.
 `status` moves to `PROCESSING` once its turn comes, then to `READY` (with real `bpm`/`key` values, and a
 preview now servable via `GET /{id}/audio`) if all five steps succeed, or `FAILED` if any one of them
-fails — nothing further happens to a `FAILED` track unless the server is restarted (see "Not yet
-implemented" below). A track that fails validation or remuxing keeps its original uploaded file untouched
-(it's never partially overwritten).
+fails — nothing further happens to a `FAILED` track on its own; retry it with
+`POST /api/tracks/{id}/reanalyze` below (or wait for the next server restart, which does this
+automatically for every `FAILED` track). A track that fails validation or remuxing keeps its original
+uploaded file untouched (it's never partially overwritten).
 
-**On every server startup, every track (including ones already `READY`) is set back to `QUEUED` and put
-through this pipeline again**, in id order — so right after a restart, tracks aren't playable until their
-turn comes. A re-analysis keeps everything user-editable: title/artists/genres are re-embedded from the DB,
-the cover is carried over from the current file, and any existing `bpm`/`key` is kept (BPM/key detection
-only runs for whichever of the two is still unset). A previously `READY` track that now fails a step
-becomes `FAILED`. Poll `GET /api/tracks/queue` for live progress, including which of the
+**On every server startup, every track still `FAILED`** (not `READY`/`QUEUED`/`PROCESSING` ones) **is set
+back to `QUEUED` and put through this pipeline again**, in id order. A re-analysis — whether triggered this
+way or via `POST /api/tracks/{id}/reanalyze` — keeps everything user-editable: title/artists/genres are
+re-embedded from the DB, the cover is carried over from the current file, and any existing `bpm`/`key` is
+kept (BPM/key detection only runs for whichever of the two is still unset). A previously `READY` track that
+now fails a step becomes `FAILED`. Poll `GET /api/tracks/queue` for live progress, including which of the
 five steps (`VALIDATION`, `REMUX`, `PREVIEW_GENERATION`, `BPM_ANALYSIS`, `KEY_ANALYSIS`) is currently
 running.
 
@@ -563,7 +601,10 @@ original audio file's artwork tag, replacing whatever was embedded before.
 Request: `multipart/form-data` with a single part named `file` — a `.jpg`/`.jpeg` or `.png` image
 (checked by `Content-Type`; max 200MB, same global limit as track uploads).
 
-Response: `204 No Content`.
+Response `200`: the track's new `coverVersion` (see `GET /api/tracks`):
+```json
+{ "coverVersion": 1763481600000 }
+```
 
 Errors:
 - `404` if the track doesn't exist, or has no audio file on disk.
@@ -580,7 +621,8 @@ rather than replacing it — same underlying tag write as `PUT /{id}/cover` abov
 artwork field instead of setting a new one. Idempotent: a track with no cover art already is
 unaffected, no error.
 
-Response: `204 No Content`.
+Response `200`: the track's new `coverVersion`, same shape as `PUT /{id}/cover` above. (Bumped even if
+there was no cover to remove.)
 
 Errors:
 - `404` if the track doesn't exist, or has no audio file on disk.
@@ -592,6 +634,18 @@ Errors:
 
 **Requires a JWT with role `EDITOR` or `ADMIN`.** Also deletes the track's audio file from disk, and its
 generated preview file if one exists.
+Response: `204 No Content`, or `404` if the track doesn't exist.
+
+---
+
+## `POST /api/tracks/{id}/reanalyze`
+
+**Requires a JWT with role `EDITOR` or `ADMIN`.** Puts one track back through the full analysis pipeline
+on demand — sets its `status` to `QUEUED` and enqueues it, same as a fresh upload (see `POST /api/tracks`
+above for what the pipeline does and what survives a re-analysis). Works regardless of the track's current
+status, not just `FAILED` — also useful to recover a track stuck `PROCESSING`/`QUEUED` from before a
+server crash, or to simply force a clean re-check of an already-`READY` track.
+
 Response: `204 No Content`, or `404` if the track doesn't exist.
 
 ---
@@ -1114,7 +1168,6 @@ A `trackId` that doesn't exist, or that isn't in any playlist, simply returns `[
 
 Flagging gaps a frontend might expect but that don't exist yet: no "forgot password" email flow (only
 `POST /api/auth/change-password` for a logged-in user — there's no mail service in this app), no way to
-list/revoke outstanding registration codes, no manual retry for a `FAILED` track (only restarting the
-server re-queues it — see `POST /api/tracks`), no cancelling a queued/in-progress analysis, no
+list/revoke outstanding registration codes, no cancelling a queued/in-progress analysis, no
 push/WebSocket variant of `GET /api/tracks/queue` (polling only), and no way to transfer a playlist's
 ownership to another user.
