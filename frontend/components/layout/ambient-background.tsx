@@ -1,30 +1,78 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Kawarp from "@kawarp/core";
 import { usePlayer } from "@/components/providers/player-provider";
 import { useCover } from "@/lib/cover-cache";
+import { BassReactiveTracker } from "@/lib/audio-reactive";
 import type { Track } from "@/lib/data";
 
 const AMBIENT_PALETTES = [
-  { c1: "#7c3aed", c2: "#2563eb", c3: "#06b6d4", c4: "#db2777" }, // Violet / Cobalt / Cyan / Pink
-  { c1: "#4f46e5", c2: "#9333ea", c3: "#e11d48", c4: "#0284c7" }, // Indigo / Purple / Rose / Sky
-  { c1: "#0891b2", c2: "#059669", c3: "#3b82f6", c4: "#7c3aed" }, // Cyan / Emerald / Blue / Violet
-  { c1: "#db2777", c2: "#ea580c", c3: "#9333ea", c4: "#06b6d4" }, // Pink / Orange / Purple / Cyan
-  { c1: "#0d9488", c2: "#4338ca", c3: "#0284c7", c4: "#a855f7" }, // Teal / Deep Indigo / Sky / Purple
-  { c1: "#e11d48", c2: "#7c3aed", c3: "#2563eb", c4: "#d97706" }, // Crimson / Violet / Cobalt / Amber
-];
+  ["#7c3aed", "#2563eb", "#06b6d4", "#db2777"], // Violet / Cobalt / Cyan / Pink
+  ["#4f46e5", "#9333ea", "#e11d48", "#0284c7"], // Indigo / Purple / Rose / Sky
+  ["#0891b2", "#059669", "#3b82f6", "#7c3aed"], // Cyan / Emerald / Blue / Violet
+  ["#db2777", "#ea580c", "#9333ea", "#06b6d4"], // Pink / Orange / Purple / Cyan
+  ["#0d9488", "#4338ca", "#0284c7", "#a855f7"], // Teal / Deep Indigo / Sky / Purple
+  ["#e11d48", "#7c3aed", "#2563eb", "#d97706"], // Crimson / Violet / Cobalt / Amber
+] as const;
 
-// Matches the opacity transitions below — how long the layer stays mounted after ambient mode is
-// switched off (so it can fade out), and how long an outgoing track's scene is kept underneath the
-// incoming one.
+// Matches the opacity transition when toggling ambient mode and Kawarp's crossfade duration.
 const FADE_MS = 1000;
 
-// If a track's cover takes longer than this to arrive, its scene is shown anyway (orbs first, cover
-// fading in once it's there) instead of keeping the previous track's visuals around indefinitely.
+// If a track's cover takes longer than this to arrive, fall back to its palette gradient so the
+// background doesn't stay blank indefinitely (the cover will still crossfade in once it arrives).
 const READY_TIMEOUT_MS = 4000;
 
-function getTrackPalette(trackId?: number, title?: string) {
-  if (!trackId && !title) return AMBIENT_PALETTES[0];
+// Cap the WebGL render width (in CSS pixels, ignoring HiDPI DPR): the shader draws a heavily
+// Kawase-blurred fluid gradient, so rendering above 1280px wide burns extra fragment work on 4K
+// and Retina displays with no visible improvement.
+const MAX_RENDER_WIDTH = 1280;
+
+const SCALE_LERP_ATTACK = 0.35;
+const SCALE_LERP_RELEASE = 0.08;
+
+function lerp(min: number, max: number, t: number): number {
+  return min + (max - min) * t;
+}
+
+interface AmbientVisuals {
+  warpIntensity: number;
+  blurPasses: number;
+  baseSpeed: number;
+  saturation: number;
+  canvasOpacity: number;
+  vignetteCenter: number;
+  vignetteMid: number;
+  vignetteEdge: number;
+  audioSpeedBoost: number;
+  audioScaleBoost: number;
+  audioSustainedScale: number;
+}
+
+/**
+ * Maps a single 0..100 intensity slider smoothly from Subtle (0) to Flashy (100).
+ * Keeps readability intact at all levels while scaling fluidity, structure, color richness,
+ * and bass reactivity organically together.
+ */
+function computeAmbientVisuals(intensity: number): AmbientVisuals {
+  const t = Math.min(1, Math.max(0, intensity / 100));
+  return {
+    warpIntensity: lerp(0.55, 1.0, Math.pow(t, 0.7)),
+    blurPasses: Math.round(lerp(9, 4, t)),
+    baseSpeed: lerp(0.45, 2.2, t),
+    saturation: lerp(1.2, 2.15, t),
+    canvasOpacity: lerp(0.7, 1.0, t),
+    vignetteCenter: lerp(0.42, 0.14, t),
+    vignetteMid: lerp(0.64, 0.34, t),
+    vignetteEdge: lerp(0.9, 0.7, t),
+    audioSpeedBoost: lerp(1.3, 4.6, t),
+    audioScaleBoost: lerp(0.03, 0.15, t),
+    audioSustainedScale: lerp(0.01, 0.045, t),
+  };
+}
+
+function getTrackPalette(trackId?: number, title?: string): string[] {
+  if (!trackId && !title) return [...AMBIENT_PALETTES[0]];
   let hash = trackId ?? 0;
   if (title) {
     for (let i = 0; i < title.length; i++) {
@@ -32,233 +80,442 @@ function getTrackPalette(trackId?: number, title?: string) {
     }
   }
   const index = Math.abs(hash) % AMBIENT_PALETTES.length;
-  return AMBIENT_PALETTES[index];
+  return [...AMBIENT_PALETTES[index]];
+}
+
+function sizeCanvasToContainer(canvas: HTMLCanvasElement, container: HTMLElement) {
+  const rect = container.getBoundingClientRect();
+  const cssWidth = Math.max(1, rect.width);
+  const cssHeight = Math.max(1, rect.height);
+  const scale = Math.min(1, MAX_RENDER_WIDTH / cssWidth);
+  const nextWidth = Math.max(1, Math.round(cssWidth * scale));
+  const nextHeight = Math.max(1, Math.round(cssHeight * scale));
+  if (canvas.width !== nextWidth || canvas.height !== nextHeight) {
+    canvas.width = nextWidth;
+    canvas.height = nextHeight;
+    return true;
+  }
+  return false;
 }
 
 /**
- * Bakes the blurred, color-boosted look into a tiny canvas once, instead of running a live CSS
- * `filter: blur()` on a ~2700px rotating layer every frame. CSS then stretches the small canvas up
- * to full size, and that upscale itself adds the remaining softness for free. Center-crops to a
- * square, same framing `object-cover` gave on the square container.
+ * Static fallback used only if WebGL initialization fails on a device/browser.
  */
-function drawBlurredCover(canvas: HTMLCanvasElement, img: HTMLImageElement): boolean {
-  const ctx = canvas.getContext("2d");
-  if (!ctx || !img.naturalWidth || !img.naturalHeight) return false;
-
-  // Canvas `filter` isn't available everywhere (notably Safari) — there, a much smaller canvas
-  // makes the upscale do all of the blurring instead.
-  const supportsFilter = "filter" in ctx;
-  const size = supportsFilter ? 128 : 24;
-  // Drawn slightly oversized so the blur doesn't pull transparent pixels in at the edges.
-  const pad = supportsFilter ? 8 : 0;
-
-  canvas.width = size;
-  canvas.height = size;
-
-  const side = Math.min(img.naturalWidth, img.naturalHeight);
-  const sx = (img.naturalWidth - side) / 2;
-  const sy = (img.naturalHeight - side) / 2;
-
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
-  if (supportsFilter) {
-    ctx.filter = "blur(3px) saturate(210%) contrast(115%) brightness(0.95)";
-  }
-  ctx.drawImage(img, sx, sy, side, side, -pad, -pad, size + pad * 2, size + pad * 2);
-  return true;
-}
-
-function AmbientCoverImage({
-  src,
-  fadeIn,
-  onDrawn,
-}: {
-  src: string | undefined;
-  fadeIn: boolean;
-  onDrawn: () => void;
-}) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  // Decided once at mount: a cover that's part of a scene's initial look appears instantly (the
-  // whole scene fades in instead); only a cover arriving after its scene is already showing (added
-  // while the track plays, or slower than READY_TIMEOUT_MS) fades in on its own.
-  const [animate] = useState(fadeIn);
-  const [hasDrawn, setHasDrawn] = useState(false);
-
-  useEffect(() => {
-    if (!src) return;
-    let cancelled = false;
-    const img = new Image();
-    img.decoding = "async";
-    img.onload = () => {
-      const canvas = canvasRef.current;
-      if (!cancelled && canvas && drawBlurredCover(canvas, img)) {
-        setHasDrawn(true);
-        onDrawn();
-      }
-    };
-    img.src = src;
-    return () => {
-      cancelled = true;
-      img.onload = null;
-    };
-  }, [src, onDrawn]);
-
-  // Stays mounted while a changed cover loads, so the previous drawing remains until it's replaced.
+function StaticPaletteFallback({ track }: { track: Track | null }) {
+  const [c1, c2, c3, c4] = getTrackPalette(track?.id, track?.title);
   return (
-    <canvas
-      ref={canvasRef}
-      aria-hidden="true"
-      className={`absolute inset-0 w-full h-full scale-110 ${animate ? "transition-opacity duration-1000" : ""} ${
-        hasDrawn ? "opacity-100" : "opacity-0"
-      }`}
-    />
-  );
-}
-
-type SceneInfo = { key: number; trackId: number; title: string; coverVersion: number };
-
-/**
- * Everything one track looks like: its palette orbs plus, if it has one, its blurred cover. Stays fully
- * transparent until it's "ready" (cover drawn, or known to have none), then fades in over the previous
- * track's scene, so there's never an in-between flash of the fallback palette.
- */
-function AmbientScene({ scene, onReady }: { scene: SceneInfo; onReady: (key: number) => void }) {
-  const { key, trackId, title, coverVersion } = scene;
-  const palette = getTrackPalette(trackId, title);
-  // 128px is plenty: it's drawn into a 128px canvas and heavily blurred anyway. Same size as the
-  // bottom player's cover, so this is usually already cached.
-  const src = useCover(trackId, coverVersion, 128);
-
-  const [coverDrawn, setCoverDrawn] = useState(false);
-  const [timedOut, setTimedOut] = useState(false);
-  if (src === null && coverDrawn) {
-    // Cover removed while playing — the canvas unmounts, a later new cover starts from scratch.
-    setCoverDrawn(false);
-  }
-  const ready = src === null || coverDrawn || timedOut;
-
-  useEffect(() => {
-    if (ready) return;
-    const timeout = setTimeout(() => setTimedOut(true), READY_TIMEOUT_MS);
-    return () => clearTimeout(timeout);
-  }, [ready]);
-
-  useEffect(() => {
-    if (ready) onReady(key);
-  }, [ready, key, onReady]);
-
-  const handleDrawn = useCallback(() => setCoverDrawn(true), []);
-
-  return (
-    // A keyframe animation rather than an opacity transition: a scene can be ready on its very first
-    // render (a coverless track whose 404 is already cached), and a transition has no "from" value on
-    // a freshly mounted element, so it would just pop in. The animation starts whenever the class is
-    // applied, whether that's at mount or later.
-    // bg-black makes the scene opaque: the orbs fade out to transparent, so without it the previous
-    // scene would keep shining through between them and then vanish in one frame once it's removed.
-    <div className={`absolute inset-0 bg-black ${ready ? "ambient-fade-layer" : "opacity-0"}`}>
-      {/* Generative Harmonic Gradient Mesh (background, and the whole look for coverless tracks) */}
-      <div className="absolute inset-0 w-full h-full">
-        {/* Orb 1: Top Left */}
-        <div
-          className="absolute w-[55%] h-[55%] -top-[10%] -left-[10%] rounded-full"
-          style={{ background: `radial-gradient(circle, ${palette.c1} 0%, transparent 70%)` }}
-        />
-        {/* Orb 2: Bottom Right */}
-        <div
-          className="absolute w-[60%] h-[60%] -bottom-[10%] -right-[10%] rounded-full"
-          style={{ background: `radial-gradient(circle, ${palette.c2} 0%, transparent 70%)` }}
-        />
-        {/* Orb 3: Center Accent */}
-        <div
-          className="absolute w-[50%] h-[50%] top-[25%] left-[25%] rounded-full"
-          style={{ background: `radial-gradient(circle, ${palette.c3} 0%, transparent 65%)` }}
-        />
-        {/* Orb 4: Counter Accent */}
-        <div
-          className="absolute w-[45%] h-[45%] top-[10%] right-[10%] rounded-full"
-          style={{ background: `radial-gradient(circle, ${palette.c4} 0%, transparent 70%)` }}
-        />
-      </div>
-
-      {/* Real cover, drawn over the mesh */}
-      {src !== null && <AmbientCoverImage src={src} fadeIn={ready} onDrawn={handleDrawn} />}
+    <div className="absolute inset-0 bg-black">
+      <div
+        className="absolute w-[65%] h-[65%] -top-[10%] -left-[10%] rounded-full"
+        style={{ background: `radial-gradient(circle, ${c1} 0%, transparent 70%)` }}
+      />
+      <div
+        className="absolute w-[70%] h-[70%] -bottom-[10%] -right-[10%] rounded-full"
+        style={{ background: `radial-gradient(circle, ${c2} 0%, transparent 70%)` }}
+      />
+      <div
+        className="absolute w-[60%] h-[60%] top-[20%] left-[20%] rounded-full"
+        style={{ background: `radial-gradient(circle, ${c3} 0%, transparent 65%)` }}
+      />
+      <div
+        className="absolute w-[55%] h-[55%] top-[10%] right-[10%] rounded-full"
+        style={{ background: `radial-gradient(circle, ${c4} 0%, transparent 70%)` }}
+      />
     </div>
   );
 }
 
-type ScenesState = { scenes: SceneInfo[]; shownKey: number | null; nextKey: number };
+function AmbientShaderLayer({
+  track,
+  isVisible,
+  isPlaying,
+  intensity,
+  audioReactive,
+  audioRef,
+}: {
+  track: Track | null;
+  isVisible: boolean;
+  isPlaying: boolean;
+  intensity: number;
+  audioReactive: boolean;
+  audioRef: React.RefObject<HTMLAudioElement | null>;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const kawarpRef = useRef<Kawarp | null>(null);
+  const bassTrackerRef = useRef<BassReactiveTracker | null>(null);
 
-function sceneFor(track: Track, key: number): SceneInfo {
-  return { key, trackId: track.id, title: track.title, coverVersion: track.coverVersion };
-}
+  const [ready, setReady] = useState(false);
+  const [webglFailed, setWebglFailed] = useState(false);
 
-/**
- * Stacks scenes so a track change cross-fades from the old track's finished look straight to the new
- * one's. The previous scene stays underneath until the new one has fully faded in, then gets dropped,
- * so at most two scenes exist at once (only during a transition). Mounted together with the ambient
- * layer, so its state starts fresh each time ambient mode turns on.
- */
-function AmbientScenes({ track }: { track: Track | null }) {
-  const [state, setState] = useState<ScenesState>(() => ({
-    scenes: track ? [sceneFor(track, 0)] : [],
-    shownKey: null,
-    nextKey: 1,
-  }));
+  const visuals = useMemo(() => computeAmbientVisuals(intensity), [intensity]);
+  const visualsRef = useRef(visuals);
+  useEffect(() => {
+    visualsRef.current = visuals;
+  }, [visuals]);
 
-  // Track changed: keep everything up to the scene currently shown, drop a still-pending one (skipped
-  // before it was ready), and put the new track's scene on top. Adjusted during render, like elsewhere.
-  const latest = state.scenes[state.scenes.length - 1];
-  if (track && track.id !== latest?.trackId) {
-    const shownIndex = state.scenes.findIndex((s) => s.key === state.shownKey);
-    setState({
-      scenes: [...state.scenes.slice(0, shownIndex + 1), sceneFor(track, state.nextKey)],
-      shownKey: state.shownKey,
-      nextKey: state.nextKey + 1,
-    });
-  }
+  const hasLoadedOnceRef = useRef(false);
+  const lastAppliedSourceRef = useRef<string | null>(null);
+  const transitionStopTimerRef = useRef<number | null>(null);
+  const audioRafRef = useRef<number | null>(null);
+  const currentScaleRef = useRef(1.0);
+  const isPlayingRef = useRef(isPlaying);
+  const isVisibleRef = useRef(isVisible);
+  const audioReactiveRef = useRef(audioReactive);
+  const reducedMotionRef = useRef(false);
 
-  const handleReady = useCallback((key: number) => {
-    setState((s) => (s.shownKey === key ? s : { ...s, shownKey: key }));
+  useEffect(() => {
+    isPlayingRef.current = isPlaying;
+  }, [isPlaying]);
+
+  useEffect(() => {
+    isVisibleRef.current = isVisible;
+  }, [isVisible]);
+
+  useEffect(() => {
+    audioReactiveRef.current = audioReactive;
+  }, [audioReactive]);
+
+  // 128px matches Kawarp's internal Kawase blur resolution (BLUR_SIZE = 128) and shares the
+  // cover cache with the bottom player.
+  const coverSrc = useCover(track?.id, track?.coverVersion ?? 0, 128);
+
+  const clearTransitionStopTimer = useCallback(() => {
+    if (transitionStopTimerRef.current !== null) {
+      window.clearTimeout(transitionStopTimerRef.current);
+      transitionStopTimerRef.current = null;
+    }
   }, []);
 
-  // Once the newly shown scene has finished fading in, the ones beneath it are fully hidden.
+  const stopAudioLoop = useCallback(() => {
+    if (audioRafRef.current !== null) {
+      cancelAnimationFrame(audioRafRef.current);
+      audioRafRef.current = null;
+    }
+    bassTrackerRef.current?.reset();
+    currentScaleRef.current = 1.0;
+    if (kawarpRef.current) {
+      kawarpRef.current.scale = 1.0;
+    }
+  }, []);
+
+  const shouldAnimateContinuously = useCallback(() => {
+    return (
+      isPlayingRef.current &&
+      isVisibleRef.current &&
+      !document.hidden &&
+      !reducedMotionRef.current
+    );
+  }, []);
+
+  const startAudioLoop = useCallback(() => {
+    if (audioRafRef.current !== null) return;
+    if (!bassTrackerRef.current) {
+      bassTrackerRef.current = new BassReactiveTracker();
+    }
+
+    const tick = (now: number) => {
+      const kawarp = kawarpRef.current;
+      if (!kawarp || !shouldAnimateContinuously() || !audioReactiveRef.current) {
+        audioRafRef.current = null;
+        return;
+      }
+
+      const v = visualsRef.current;
+      const { pulse, sustained } = bassTrackerRef.current!.sample(audioRef.current, now);
+
+      const speedMultiplier = 1 + pulse * v.audioSpeedBoost + sustained * 0.45;
+      kawarp.animationSpeed = v.baseSpeed * speedMultiplier;
+
+      const targetScale = 1 + pulse * v.audioScaleBoost + sustained * v.audioSustainedScale;
+      const factor = targetScale > currentScaleRef.current ? SCALE_LERP_ATTACK : SCALE_LERP_RELEASE;
+      currentScaleRef.current += (targetScale - currentScaleRef.current) * factor;
+      if (Math.abs(currentScaleRef.current - 1) < 0.0005 && targetScale === 1) {
+        currentScaleRef.current = 1;
+      }
+      kawarp.scale = currentScaleRef.current;
+
+      audioRafRef.current = requestAnimationFrame(tick);
+    };
+
+    audioRafRef.current = requestAnimationFrame(tick);
+  }, [audioRef, shouldAnimateContinuously]);
+
+  const syncLoopState = useCallback(
+    (forceTransitionWindow = false) => {
+      const kawarp = kawarpRef.current;
+      if (!kawarp || !hasLoadedOnceRef.current) return;
+
+      if (shouldAnimateContinuously()) {
+        clearTransitionStopTimer();
+        kawarp.animationSpeed = visualsRef.current.baseSpeed;
+        kawarp.start();
+        if (audioReactiveRef.current) {
+          startAudioLoop();
+        } else {
+          stopAudioLoop();
+        }
+        return;
+      }
+
+      stopAudioLoop();
+
+      if (forceTransitionWindow && !document.hidden) {
+        // Let the GPU crossfade finish smoothly even when paused or under reduced-motion,
+        // without warping, then stop the rAF loop completely so idle GPU usage stays at 0%.
+        clearTransitionStopTimer();
+        kawarp.animationSpeed = 0;
+        kawarp.start();
+        transitionStopTimerRef.current = window.setTimeout(() => {
+          transitionStopTimerRef.current = null;
+          if (!shouldAnimateContinuously()) {
+            kawarpRef.current?.stop();
+          }
+        }, FADE_MS + 100);
+        return;
+      }
+
+      if (transitionStopTimerRef.current === null) {
+        kawarp.stop();
+      }
+    },
+    [clearTransitionStopTimer, shouldAnimateContinuously, startAudioLoop, stopAudioLoop]
+  );
+
+  const notifySourceApplied = useCallback(
+    (isInitialFrame: boolean) => {
+      const kawarp = kawarpRef.current;
+      if (!kawarp) return;
+
+      hasLoadedOnceRef.current = true;
+      setReady(true);
+
+      if (isInitialFrame) {
+        kawarp.renderFrame();
+        syncLoopState(false);
+      } else {
+        syncLoopState(true);
+      }
+    },
+    [syncLoopState]
+  );
+
+  // Initialize WebGL / Kawarp once per mount (mounted only while ambient mode is active).
   useEffect(() => {
-    if (state.shownKey === null) return;
-    const shownKey = state.shownKey;
-    const timeout = setTimeout(() => {
-      setState((s) => {
-        const index = s.scenes.findIndex((scene) => scene.key === shownKey);
-        return index > 0 ? { ...s, scenes: s.scenes.slice(index) } : s;
+    const canvas = canvasRef.current;
+    const container = containerRef.current;
+    if (!canvas || !container) return;
+
+    const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    reducedMotionRef.current = motionQuery.matches;
+
+    sizeCanvasToContainer(canvas, container);
+
+    let disposed = false;
+    let kawarp: Kawarp;
+    try {
+      const v = visualsRef.current;
+      const highPrecisionOutput = window.matchMedia("(dynamic-range: high)").matches;
+      kawarp = new Kawarp(canvas, {
+        warpIntensity: v.warpIntensity,
+        blurPasses: v.blurPasses,
+        animationSpeed: v.baseSpeed,
+        transitionDuration: FADE_MS,
+        saturation: v.saturation,
+        dithering: 0.008,
+        scale: 1.0,
+        highPrecisionOutput,
       });
-      // A little slack: the fade-in animation started at commit, this timer only after it, but timers
-      // aren't frame-exact — never pull the old scene out before the new one is fully opaque.
-    }, FADE_MS + 150);
-    return () => clearTimeout(timeout);
-  }, [state.shownKey]);
+    } catch {
+      queueMicrotask(() => {
+        if (disposed) return;
+        setWebglFailed(true);
+        setReady(true);
+      });
+      return () => {
+        disposed = true;
+      };
+    }
+
+    kawarpRef.current = kawarp;
+
+    const handleResize = () => {
+      if (!kawarpRef.current || !canvasRef.current || !containerRef.current) return;
+      if (sizeCanvasToContainer(canvasRef.current, containerRef.current)) {
+        kawarpRef.current.resize();
+        if (hasLoadedOnceRef.current && !shouldAnimateContinuously()) {
+          kawarpRef.current.renderFrame();
+        }
+      }
+    };
+
+    const resizeObserver = new ResizeObserver(handleResize);
+    resizeObserver.observe(container);
+
+    const handleVisibilityChange = () => syncLoopState(false);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    const handleMotionChange = (event: MediaQueryListEvent) => {
+      reducedMotionRef.current = event.matches;
+      syncLoopState(false);
+    };
+    motionQuery.addEventListener("change", handleMotionChange);
+
+    const handleContextLost = (event: Event) => {
+      event.preventDefault();
+      clearTransitionStopTimer();
+      stopAudioLoop();
+      kawarpRef.current?.stop();
+    };
+    canvas.addEventListener("webglcontextlost", handleContextLost);
+
+    return () => {
+      disposed = true;
+      clearTransitionStopTimer();
+      stopAudioLoop();
+      resizeObserver.disconnect();
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      motionQuery.removeEventListener("change", handleMotionChange);
+      canvas.removeEventListener("webglcontextlost", handleContextLost);
+      kawarp.dispose();
+      kawarpRef.current = null;
+      hasLoadedOnceRef.current = false;
+      lastAppliedSourceRef.current = null;
+    };
+  }, [clearTransitionStopTimer, shouldAnimateContinuously, stopAudioLoop, syncLoopState]);
+
+  // Apply intensity slider changes live to Kawarp (including immediate preview while paused).
+  useEffect(() => {
+    const kawarp = kawarpRef.current;
+    if (!kawarp) return;
+
+    kawarp.warpIntensity = visuals.warpIntensity;
+    kawarp.saturation = visuals.saturation;
+    if (kawarp.blurPasses !== visuals.blurPasses) {
+      kawarp.blurPasses = visuals.blurPasses;
+    }
+    if (!audioReactiveRef.current && shouldAnimateContinuously()) {
+      kawarp.animationSpeed = visuals.baseSpeed;
+    }
+    if (hasLoadedOnceRef.current && !shouldAnimateContinuously()) {
+      kawarp.renderFrame();
+    }
+  }, [visuals, shouldAnimateContinuously]);
+
+  // Keep rAF playback & audio-reactivity state synced with play/pause, visibility, and toggle.
+  useEffect(() => {
+    syncLoopState(false);
+  }, [isPlaying, isVisible, audioReactive, syncLoopState]);
+
+  // Feed the current track's cover (or deterministic palette gradient if coverless) into Kawarp.
+  useEffect(() => {
+    const kawarp = kawarpRef.current;
+    if (!kawarp || !track || webglFailed) return;
+
+    let cancelled = false;
+
+    const applyGradientFallback = () => {
+      if (cancelled || !kawarpRef.current) return;
+      const palette = getTrackPalette(track.id, track.title);
+      const sourceKey = `gradient:${track.id}:${palette.join(",")}`;
+      if (lastAppliedSourceRef.current === sourceKey) return;
+      const isInitial = !hasLoadedOnceRef.current;
+      lastAppliedSourceRef.current = sourceKey;
+      kawarpRef.current.loadGradient(palette, 135);
+      notifySourceApplied(isInitial);
+    };
+
+    // Track has no cover (or cover fetch failed): use palette gradient immediately.
+    if (coverSrc === null) {
+      applyGradientFallback();
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    // Cover is still being fetched: wait up to READY_TIMEOUT_MS before falling back to gradient
+    // so tracks with covers never briefly flash the fallback palette.
+    if (coverSrc === undefined) {
+      const timeout = window.setTimeout(applyGradientFallback, READY_TIMEOUT_MS);
+      return () => {
+        cancelled = true;
+        window.clearTimeout(timeout);
+      };
+    }
+
+    // Cover blob URL is ready: decode via HTMLImageElement with cancellation guard so rapid track
+    // skips cannot apply an older track's artwork out of order.
+    const sourceKey = `cover:${track.id}:${track.coverVersion}:${coverSrc}`;
+    if (lastAppliedSourceRef.current === sourceKey) {
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const img = new Image();
+    img.decoding = "async";
+    img.onload = () => {
+      if (cancelled || !kawarpRef.current || !img.naturalWidth || !img.naturalHeight) return;
+      const isInitial = !hasLoadedOnceRef.current;
+      lastAppliedSourceRef.current = sourceKey;
+      kawarpRef.current.loadImageElement(img);
+      notifySourceApplied(isInitial);
+    };
+    img.onerror = () => {
+      applyGradientFallback();
+    };
+    img.src = coverSrc;
+
+    return () => {
+      cancelled = true;
+      img.onload = null;
+      img.onerror = null;
+    };
+  }, [track, coverSrc, webglFailed, notifySourceApplied]);
 
   return (
-    <>
-      {state.scenes.map((scene) => (
-        <AmbientScene
-          key={scene.key}
-          // The current track's cover version can change while it plays (cover edited).
-          scene={track && scene.trackId === track.id ? { ...scene, coverVersion: track.coverVersion } : scene}
-          onReady={handleReady}
+    <div
+      ref={containerRef}
+      className={`absolute inset-0 transition-opacity duration-1000 ${
+        isVisible && ready ? "opacity-100" : "opacity-0"
+      }`}
+    >
+      {webglFailed ? (
+        <StaticPaletteFallback track={track} />
+      ) : (
+        <canvas
+          ref={canvasRef}
+          aria-hidden="true"
+          className="block w-full h-full transition-opacity duration-300"
+          style={{ opacity: visuals.canvasOpacity }}
         />
-      ))}
-    </>
+      )}
+
+      {/* Subtle darkening vignette overlay so texts, tables, and buttons stay crisp and readable */}
+      <div
+        className="absolute inset-0"
+        style={{
+          background: `radial-gradient(ellipse at center, rgba(0,0,0,${visuals.vignetteCenter.toFixed(2)}) 0%, rgba(0,0,0,${visuals.vignetteMid.toFixed(2)}) 60%, rgba(0,0,0,${visuals.vignetteEdge.toFixed(2)}) 100%)`,
+        }}
+      />
+    </div>
   );
 }
 
 export function AmbientBackground() {
-  const { currentTrack, ambientMode, isPlaying } = usePlayer();
+  const {
+    currentTrack,
+    ambientMode,
+    ambientIntensity,
+    ambientAudioReactive,
+    isPlaying,
+    audioRef,
+  } = usePlayer();
 
   const isVisible = ambientMode && !!currentTrack;
 
-  // The heavy layer is only mounted while ambient mode is actually showing (plus the fade-out
-  // afterwards) — merely hiding it with opacity kept its huge GPU layers allocated and its
-  // animations ticking the whole time, even with ambient mode off.
+  // Only keep the WebGL context and GPU framebuffers alive while ambient mode is active
+  // (plus the fade-out window when turning it off).
   const [layerMounted, setLayerMounted] = useState(isVisible);
   if (isVisible && !layerMounted) {
     setLayerMounted(true);
@@ -266,8 +523,8 @@ export function AmbientBackground() {
 
   useEffect(() => {
     if (isVisible || !layerMounted) return;
-    const timeout = setTimeout(() => setLayerMounted(false), FADE_MS);
-    return () => clearTimeout(timeout);
+    const timeout = window.setTimeout(() => setLayerMounted(false), FADE_MS);
+    return () => window.clearTimeout(timeout);
   }, [isVisible, layerMounted]);
 
   return (
@@ -276,60 +533,14 @@ export function AmbientBackground() {
       className="fixed inset-0 pointer-events-none -z-10 overflow-hidden select-none bg-black"
     >
       {layerMounted && (
-        <>
-          <style>{`
-            @keyframes ambient-drift {
-              0% {
-                transform: translate(-50%, -50%) rotate(0deg) scale(1.4);
-              }
-              50% {
-                transform: translate(-50%, -50%) rotate(180deg) scale(1.75);
-              }
-              100% {
-                transform: translate(-50%, -50%) rotate(360deg) scale(1.4);
-              }
-            }
-            @keyframes ambient-fade-in {
-              from {
-                opacity: 0;
-              }
-            }
-            .ambient-fade-layer {
-              animation: ambient-fade-in ${FADE_MS}ms ease;
-            }
-            /* No filter on this layer or anything inside it: a transform-only animation on
-               already-rasterized content stays on the compositor and costs almost nothing per
-               frame. The blur is baked into the cover canvas, and the orbs' radial gradients are
-               already soft on their own. */
-            .ambient-spin-layer {
-              will-change: transform;
-              animation: ambient-drift 80s linear infinite;
-            }
-          `}</style>
-
-          <div
-            className={`absolute inset-0 ambient-fade-layer transition-opacity duration-1000 ${
-              isVisible ? "opacity-100" : "opacity-0"
-            }`}
-          >
-            {/* Ambient Canvas Container: spreads beyond screen boundaries */}
-            <div
-              className="absolute top-1/2 left-1/2 w-[140vmax] h-[140vmax] min-w-[1300px] min-h-[1300px] opacity-90 ambient-spin-layer"
-              style={{ animationPlayState: isPlaying ? "running" : "paused" }}
-            >
-              <AmbientScenes track={currentTrack ?? null} />
-            </div>
-
-            {/* Subtle darkening vignette overlay so texts, tables, and buttons stay crisp and readable */}
-            <div
-              className="absolute inset-0"
-              style={{
-                background:
-                  "radial-gradient(ellipse at center, rgba(0,0,0,0.30) 0%, rgba(0,0,0,0.55) 60%, rgba(0,0,0,0.85) 100%)",
-              }}
-            />
-          </div>
-        </>
+        <AmbientShaderLayer
+          track={currentTrack ?? null}
+          isVisible={isVisible}
+          isPlaying={isPlaying}
+          intensity={ambientIntensity}
+          audioReactive={ambientAudioReactive}
+          audioRef={audioRef}
+        />
       )}
     </div>
   );

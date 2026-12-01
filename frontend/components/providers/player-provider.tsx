@@ -52,6 +52,10 @@ interface PlayerContextType {
   ambientMode: boolean;
   setAmbientMode: React.Dispatch<React.SetStateAction<boolean>>;
   toggleAmbientMode: () => void;
+  ambientIntensity: number;
+  setAmbientIntensity: (value: number) => void;
+  ambientAudioReactive: boolean;
+  setAmbientAudioReactive: (value: boolean) => void;
   // True while handleAudioError is minting a fresh media token and reloading the <audio> src —
   // BottomPlayer's play/pause-sync effect must not call .play() during this window (see there).
   audioNeedsRetry: boolean;
@@ -62,6 +66,9 @@ const PlayerContext = createContext<PlayerContextType | undefined>(undefined);
 const fetchLibraryPage = (params: FetchTracksPageParams) => tracksApi.list(params);
 
 const AMBIENT_STORAGE_KEY = "djcloud_ambient_mode";
+const AMBIENT_INTENSITY_STORAGE_KEY = "djcloud_ambient_intensity";
+const AMBIENT_AUDIO_REACTIVE_STORAGE_KEY = "djcloud_ambient_audio_reactive";
+const DEFAULT_AMBIENT_INTENSITY = 50;
 
 function loadStoredAmbient(): boolean {
   if (typeof window === "undefined") return false;
@@ -72,11 +79,35 @@ function loadStoredAmbient(): boolean {
   }
 }
 
+function loadStoredAmbientIntensity(): number {
+  if (typeof window === "undefined") return DEFAULT_AMBIENT_INTENSITY;
+  try {
+    const raw = localStorage.getItem(AMBIENT_INTENSITY_STORAGE_KEY);
+    if (raw === null) return DEFAULT_AMBIENT_INTENSITY;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? Math.min(100, Math.max(0, Math.round(parsed))) : DEFAULT_AMBIENT_INTENSITY;
+  } catch {
+    return DEFAULT_AMBIENT_INTENSITY;
+  }
+}
+
+function loadStoredAmbientAudioReactive(): boolean {
+  if (typeof window === "undefined") return true;
+  try {
+    const raw = localStorage.getItem(AMBIENT_AUDIO_REACTIVE_STORAGE_KEY);
+    return raw === null ? true : raw === "true";
+  } catch {
+    return true;
+  }
+}
+
 export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [isPlaying, setIsPlaying] = useState(false);
   const [selectedTrack, setSelectedTrack] = useState<Track | null>(null);
   const [scratching, setScratching] = useState(false);
   const [ambientMode, setAmbientMode] = useState(loadStoredAmbient);
+  const [ambientIntensity, setAmbientIntensityState] = useState(loadStoredAmbientIntensity);
+  const [ambientAudioReactive, setAmbientAudioReactiveState] = useState(loadStoredAmbientAudioReactive);
 
   const toggleAmbientMode = useCallback(() => {
     setAmbientMode(prev => {
@@ -86,6 +117,21 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       } catch {}
       return next;
     });
+  }, []);
+
+  const setAmbientIntensity = useCallback((value: number) => {
+    const clamped = Math.min(100, Math.max(0, Math.round(value)));
+    setAmbientIntensityState(clamped);
+    try {
+      localStorage.setItem(AMBIENT_INTENSITY_STORAGE_KEY, String(clamped));
+    } catch {}
+  }, []);
+
+  const setAmbientAudioReactive = useCallback((value: boolean) => {
+    setAmbientAudioReactiveState(value);
+    try {
+      localStorage.setItem(AMBIENT_AUDIO_REACTIVE_STORAGE_KEY, String(value));
+    } catch {}
   }, []);
   const [activeFilter, setActiveFilter] = useState<FilterType>({ type: 'all', value: 'All Tracks' });
   const [sortConfig, setSortConfig] = useState<SortConfig>(null);
@@ -223,11 +269,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       ambientMode,
       setAmbientMode,
       toggleAmbientMode,
+      ambientIntensity,
+      setAmbientIntensity,
+      ambientAudioReactive,
+      setAmbientAudioReactive,
     }}>
       {/* Hidden Audio Element for actual playback */}
       <audio
         ref={audioRef}
         src={audioSrc}
+        crossOrigin="anonymous"
         onEnded={() => setIsPlaying(false)}
         onError={handleAudioError}
         preload="metadata"
