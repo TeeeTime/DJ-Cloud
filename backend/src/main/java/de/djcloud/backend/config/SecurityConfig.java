@@ -94,11 +94,12 @@ public class SecurityConfig {
         CorsConfiguration configuration = new CorsConfiguration();
         configuration.setAllowedOrigins(List.of(allowedOrigin));
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
-        configuration.setAllowedHeaders(List.of("Authorization", "Content-Type"));
+        configuration.setAllowedHeaders(List.of("Authorization", "Content-Type", "Range"));
         // Download endpoints put the server-generated, sanitized filename in this header — without
         // exposing it, browser JS can't read it cross-origin and a fetch-based download would fall
-        // back to a client-guessed name instead of the one the backend computed.
-        configuration.setExposedHeaders(List.of("Content-Disposition"));
+        // back to a client-guessed name instead of the one the backend computed. Range/length
+        // headers are exposed so <audio crossOrigin="anonymous"> (needed by Web Audio API) works.
+        configuration.setExposedHeaders(List.of("Content-Disposition", "Content-Range", "Accept-Ranges", "Content-Length"));
         // Lets browsers reuse a passed CORS preflight for an hour instead of Chrome's 5s default.
         // Every request carrying an Authorization header needs one, so without this, cover images
         // already sitting in the browser cache (see GET /api/tracks/{id}/cover) and frequent polls

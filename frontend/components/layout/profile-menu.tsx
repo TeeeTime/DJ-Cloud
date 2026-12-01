@@ -2,9 +2,11 @@
 
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
-import { KeyRound, Ticket, Copy, Check, Loader2, AlertCircle, MoreHorizontal, LogOut, Sparkles, Sparkle } from "lucide-react";
+import { KeyRound, Ticket, Copy, Check, Loader2, AlertCircle, MoreHorizontal, LogOut, Sparkles, Sparkle, AudioLines } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Slider } from "@/components/ui/slider";
+import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/components/providers/auth-provider";
@@ -222,9 +224,23 @@ function GenerateCodeDialog({ open, onOpenChange }: { open: boolean; onOpenChang
   );
 }
 
+function getAmbientIntensityLabel(intensity: number): string {
+  if (intensity < 25) return "Subtle";
+  if (intensity < 60) return "Balanced";
+  if (intensity < 85) return "Vibrant";
+  return "Flashy";
+}
+
 export function ProfileMenu() {
   const { user, logout } = useAuth();
-  const { ambientMode, toggleAmbientMode } = usePlayer();
+  const {
+    ambientMode,
+    toggleAmbientMode,
+    ambientIntensity,
+    setAmbientIntensity,
+    ambientAudioReactive,
+    setAmbientAudioReactive,
+  } = usePlayer();
   const router = useRouter();
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const [generateCodeOpen, setGenerateCodeOpen] = useState(false);
@@ -253,7 +269,7 @@ export function ProfileMenu() {
               <MoreHorizontal className="w-4 h-4" />
             </button>
           } />
-          <DropdownMenuContent align="end" side="top" sideOffset={8} className="w-60 bg-zinc-950 border-zinc-800 text-zinc-300 rounded-lg p-1 shadow-2xl">
+          <DropdownMenuContent align="end" side="top" sideOffset={8} className="w-64 bg-zinc-950 border-zinc-800 text-zinc-300 rounded-lg p-1.5 shadow-2xl">
             <DropdownMenuItem
               onClick={() => setChangePasswordOpen(true)}
               className="focus:!bg-zinc-800 focus:!text-white hover:!bg-zinc-800 hover:!text-white cursor-pointer rounded-md py-2"
@@ -268,17 +284,107 @@ export function ProfileMenu() {
                 <Ticket className="w-4 h-4 mr-2" /> <span className="text-sm">Generate Registration Code</span>
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem
-              onClick={(e) => {
-                e.stopPropagation();
-                toggleAmbientMode();
-              }}
-              className="focus:!bg-zinc-800 focus:!text-white hover:!bg-zinc-800 hover:!text-white cursor-pointer rounded-md py-2"
+            <DropdownMenuSeparator className="bg-zinc-800/80 my-1.5" />
+
+            {/* Ambient Mode controls — kept open while toggling/adjusting so changes preview live */}
+            <div
+              className="select-none"
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => e.stopPropagation()}
             >
-              {ambientMode ? <Sparkles className="w-4 h-4 mr-2" /> : <Sparkle className="w-4 h-4 mr-2" />}
-              <span className="text-sm">{ambientMode ? "Disable Ambient Mode" : "Enable Ambient Mode"}</span>
-            </DropdownMenuItem>
-            <DropdownMenuSeparator className="bg-zinc-800 my-1" />
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => toggleAmbientMode()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    toggleAmbientMode();
+                  }
+                }}
+                className="flex items-center justify-between gap-2 px-2 py-2 rounded-md text-zinc-300 hover:bg-zinc-800/70 hover:text-white transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-zinc-600"
+              >
+                <span className="flex items-center gap-2 text-sm">
+                  {ambientMode ? (
+                    <Sparkles className="w-4 h-4 text-white" />
+                  ) : (
+                    <Sparkle className="w-4 h-4 text-zinc-400" />
+                  )}
+                  <span className={ambientMode ? "text-white font-medium" : ""}>Ambient Mode</span>
+                </span>
+                <Switch
+                  checked={ambientMode}
+                  onCheckedChange={() => toggleAmbientMode()}
+                  onClick={(e) => e.stopPropagation()}
+                  aria-label="Toggle Ambient Mode"
+                  className="h-4 w-7 bg-zinc-800 data-checked:bg-white [&_[data-slot=switch-thumb]]:size-3 [&_[data-slot=switch-thumb]]:bg-zinc-400 [&_[data-slot=switch-thumb]]:data-checked:bg-black [&_[data-slot=switch-thumb]]:data-checked:translate-x-[14px]"
+                />
+              </div>
+
+              <div
+                className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                  ambientMode ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0 pointer-events-none"
+                }`}
+              >
+                <div className="overflow-hidden">
+                  <div className="mx-1 mt-1 mb-0.5 px-2.5 py-2.5 rounded-md bg-zinc-900/70 border border-zinc-800/70 space-y-2.5">
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-zinc-400">Intensity</span>
+                        <span className="text-zinc-200 font-medium">
+                          {getAmbientIntensityLabel(ambientIntensity)}
+                        </span>
+                      </div>
+                      <Slider
+                        value={[ambientIntensity]}
+                        min={0}
+                        max={100}
+                        step={1}
+                        aria-label="Ambient intensity"
+                        onValueChange={(val) => {
+                          const next = Array.isArray(val) ? val[0] : val;
+                          if (typeof next === "number" && !Number.isNaN(next)) {
+                            setAmbientIntensity(next);
+                          }
+                        }}
+                        className="[&_[data-slot=slider-track]]:h-1 [&_[data-slot=slider-track]]:bg-zinc-800 [&_[data-slot=slider-range]]:bg-white [&_[data-slot=slider-thumb]]:size-3.5 [&_[data-slot=slider-thumb]]:border-zinc-300"
+                      />
+                      <div className="flex items-center justify-between text-[10px] text-zinc-500 -mt-1">
+                        <span>Subtle</span>
+                        <span>Flashy</span>
+                      </div>
+                    </div>
+
+                    <div
+                      role="button"
+                      tabIndex={ambientMode ? 0 : -1}
+                      onClick={() => setAmbientAudioReactive(!ambientAudioReactive)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setAmbientAudioReactive(!ambientAudioReactive);
+                        }
+                      }}
+                      className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-800/70 cursor-pointer group outline-none"
+                    >
+                      <span className="flex items-center gap-1.5 text-xs text-zinc-400 group-hover:text-zinc-200 transition-colors">
+                        <AudioLines className={`w-3.5 h-3.5 ${ambientAudioReactive ? "text-zinc-200" : "text-zinc-500"}`} />
+                        <span>Audio Reactive</span>
+                      </span>
+                      <Switch
+                        checked={ambientAudioReactive}
+                        onCheckedChange={(checked) => setAmbientAudioReactive(Boolean(checked))}
+                        onClick={(e) => e.stopPropagation()}
+                        aria-label="Toggle Audio Reactive"
+                        className="h-4 w-7 bg-zinc-800 data-checked:bg-white [&_[data-slot=switch-thumb]]:size-3 [&_[data-slot=switch-thumb]]:bg-zinc-400 [&_[data-slot=switch-thumb]]:data-checked:bg-black [&_[data-slot=switch-thumb]]:data-checked:translate-x-[14px]"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <DropdownMenuSeparator className="bg-zinc-800/80 my-1.5" />
             <DropdownMenuItem
               onClick={handleLogout}
               className="focus:!bg-red-950/50 focus:!text-red-400 hover:!bg-red-950/50 hover:!text-red-400 text-red-500 cursor-pointer rounded-md py-2"
