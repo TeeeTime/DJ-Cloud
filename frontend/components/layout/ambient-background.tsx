@@ -16,6 +16,10 @@ const AMBIENT_PALETTES = [
   ["#e11d48", "#7c3aed", "#2563eb", "#d97706"], // Crimson / Violet / Cobalt / Amber
 ] as const;
 
+// Shown until the first play of a page load (see AmbientBackground). Kawarp's gradient loader
+// takes a colour list; an all-black one renders a plain black field.
+const BLACK_PALETTE = ["#000000", "#000000", "#000000", "#000000"];
+
 // Matches the opacity transition when toggling ambient mode and Kawarp's crossfade duration.
 const FADE_MS = 1000;
 
@@ -127,6 +131,7 @@ function StaticPaletteFallback({ track }: { track: Track | null }) {
 
 function AmbientShaderLayer({
   track,
+  revealed,
   isVisible,
   isPlaying,
   intensity,
@@ -134,6 +139,8 @@ function AmbientShaderLayer({
   audioRef,
 }: {
   track: Track | null;
+  /** False until the first play: Kawarp shows black, then crossfades to the track like a track change. */
+  revealed: boolean;
   isVisible: boolean;
   isPlaying: boolean;
   intensity: number;
@@ -412,6 +419,18 @@ function AmbientShaderLayer({
     const kawarp = kawarpRef.current;
     if (!kawarp || !track || webglFailed) return;
 
+    // Before the first play: plain black. Revealing later goes through the normal source change
+    // below, so it gets exactly the same Kawarp crossfade as switching tracks.
+    if (!revealed) {
+      if (lastAppliedSourceRef.current !== "black") {
+        const isInitial = !hasLoadedOnceRef.current;
+        lastAppliedSourceRef.current = "black";
+        kawarp.loadGradient(BLACK_PALETTE, 135);
+        notifySourceApplied(isInitial);
+      }
+      return;
+    }
+
     let cancelled = false;
 
     const applyGradientFallback = () => {
@@ -471,7 +490,7 @@ function AmbientShaderLayer({
       img.onload = null;
       img.onerror = null;
     };
-  }, [track, coverSrc, webglFailed, notifySourceApplied]);
+  }, [track, revealed, coverSrc, webglFailed, notifySourceApplied]);
 
   return (
     <div
@@ -481,7 +500,8 @@ function AmbientShaderLayer({
       }`}
     >
       {webglFailed ? (
-        <StaticPaletteFallback track={track} />
+        // No WebGL, no crossfade: the static fallback just stays black until the first play.
+        revealed ? <StaticPaletteFallback track={track} /> : null
       ) : (
         <canvas
           ref={canvasRef}
@@ -512,6 +532,16 @@ export function AmbientBackground() {
     audioRef,
   } = usePlayer();
 
+  // The provider pre-selects the first playable library track on load, but that track isn't
+  // "playing" yet: the ambient shows black until the first play of this page load, then
+  // crossfades to the track exactly like a track change (see AmbientShaderLayer's `revealed`).
+  // Never resets, so pausing later keeps the ambient. Lives here, in the app shell, so client-side
+  // navigation doesn't reset it either — only a full page load does.
+  const [hasPlayed, setHasPlayed] = useState(false);
+  if (isPlaying && !hasPlayed) {
+    setHasPlayed(true);
+  }
+
   const isVisible = ambientMode && !!currentTrack;
 
   // Only keep the WebGL context and GPU framebuffers alive while ambient mode is active
@@ -535,6 +565,7 @@ export function AmbientBackground() {
       {layerMounted && (
         <AmbientShaderLayer
           track={currentTrack ?? null}
+          revealed={hasPlayed}
           isVisible={isVisible}
           isPlaying={isPlaying}
           intensity={ambientIntensity}
