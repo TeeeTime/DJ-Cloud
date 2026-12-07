@@ -1,21 +1,23 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { AnimatePresence, motion, useMotionValue } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { Heart, Loader2, Pause, Play, RotateCcw, X, PartyPopper, Layers, Sparkles, AlertCircle } from "lucide-react";
 import { useAuth } from "@/components/providers/auth-provider";
 import { usePlayer } from "@/components/providers/player-provider";
 import { ApiError, DigCardResponse, PlaylistResponse, digApi, playlistsApi } from "@/lib/api";
 import { mapTrackResponse } from "@/lib/data";
-import { BassReactiveTracker } from "@/lib/audio-reactive";
 import { cn } from "@/lib/utils";
 import { SwipeCard } from "@/components/dig/swipe-card";
+import type { Playback } from "@/components/dig/scrub-bar";
 import { VolumeControl } from "@/components/layout/volume-control";
 import { DigItem, SNIPPET_SECONDS, SwipeDirection } from "@/components/dig/dig-types";
 
 /** Cards kept prefetched (the top one plus the two visible behind it). */
 const QUEUE_SIZE = 3;
 const TOAST_MS = 3500;
+/** J / L jump distance. */
+const JUMP_SECONDS = 15;
 
 type Toast = { id: number; kind: "unlock" | "error"; text: string };
 type HistoryEntry = { dir: SwipeDirection; item: DigItem };
@@ -66,7 +68,11 @@ export function SwipeDeck({ playlist, autoStart, onCountChange, onChangePlaylist
   const [history, setHistory] = useState<HistoryEntry | null>(null);
   const [stats, setStats] = useState({ added: 0, skipped: 0 });
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const [progress, setProgress] = useState(0);
+  // Top card's audio position (seconds) and real length once loaded.
+  const [position, setPosition] = useState({ current: 0, duration: 0 });
+  // Once the user scrubs or jumps, the top card stops looping its snippet and plays on.
+  const [free, setFree] = useState(false);
+  const freeRef = useRef(false);
   const [restarting, setRestarting] = useState(false);
 
   // Track ids whose add/decline is still in flight: excluded from /next so they can't come back
@@ -127,11 +133,13 @@ export function SwipeDeck({ playlist, autoStart, onCountChange, onChangePlaylist
   // Play the top card's snippet whenever it changes.
   const top = queue[0] ?? null;
   const topId = top?.track.id ?? null;
-  const [progressFor, setProgressFor] = useState<number | null>(null);
-  if (progressFor !== topId) {
-    setProgressFor(topId);
-    setProgress(0);
+  const [positionFor, setPositionFor] = useState<number | null>(null);
+  if (positionFor !== topId) {
+    setPositionFor(topId);
+    setPosition({ current: 0, duration: 0 });
+    setFree(false);
   }
+  useEffect(() => { freeRef.current = free; }, [free]);
   useEffect(() => {
     if (!started || !top) return;
     playSnippet(top.track, top.startRatio);
@@ -139,24 +147,30 @@ export function SwipeDeck({ playlist, autoStart, onCountChange, onChangePlaylist
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [topId, started]);
 
-  // Loop the snippet and drive its progress bar.
+  // Loop the snippet (until the user takes over) and track the position for the scrub bar.
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio || !top || !started) return;
     const startTime = () => (Number.isFinite(audio.duration) ? audio.duration * top.startRatio : 0);
     const onTime = () => {
-      const elapsed = audio.currentTime - startTime();
-      if (elapsed >= SNIPPET_SECONDS || elapsed < -1) {
-        audio.currentTime = startTime();
-        setProgress(0);
-        return;
+      if (!freeRef.current) {
+        const elapsed = audio.currentTime - startTime();
+        if (elapsed >= SNIPPET_SECONDS || elapsed < -1) {
+          audio.currentTime = startTime();
+        }
       }
-      setProgress(Math.max(0, elapsed) / SNIPPET_SECONDS);
+      setPosition({
+        current: audio.currentTime,
+        duration: Number.isFinite(audio.duration) ? audio.duration : 0,
+      });
     };
-    // Short tracks can hit the end before the snippet length: wrap around instead of stopping
-    // (the provider's onEnded flips isPlaying off first, so resume after it).
+    // Reaching the end (a short track inside snippet mode, or listening freely to the outro):
+    // go back to the snippet and loop it again. The provider's onEnded flips isPlaying off
+    // first, so resume after it.
     const onEnded = () => {
       audio.currentTime = startTime();
+      freeRef.current = false;
+      setFree(false);
       setTimeout(() => setIsPlaying(true), 0);
     };
     audio.addEventListener("timeupdate", onTime);
@@ -167,23 +181,6 @@ export function SwipeDeck({ playlist, autoStart, onCountChange, onChangePlaylist
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [topId, started, audioRef, setIsPlaying]);
-
-  // Bass pulse for the top card (same analyser as ambient mode).
-  const pulse = useMotionValue(0);
-  useEffect(() => {
-    if (!isPlaying) {
-      pulse.set(0);
-      return;
-    }
-    const tracker = new BassReactiveTracker();
-    let raf = 0;
-    const tick = (now: number) => {
-      pulse.set(tracker.sample(audioRef.current, now).pulse);
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [isPlaying, audioRef, pulse]);
 
   const decide = useCallback((dir: SwipeDirection) => {
     const item = queueRef.current[0];
@@ -281,6 +278,20 @@ export function SwipeDeck({ playlist, autoStart, onCountChange, onChangePlaylist
     }
   }, [token, playlistId, fill, setQueue, pushToast]);
 
+  const seekTo = useCallback((seconds: number) => {
+    const audio = audioRef.current;
+    if (!audio || !started || !Number.isFinite(audio.duration)) return;
+    audio.currentTime = Math.min(Math.max(0, seconds), Math.max(0, audio.duration - 0.25));
+    freeRef.current = true;
+    setFree(true);
+    setPosition({ current: audio.currentTime, duration: audio.duration });
+  }, [audioRef, started]);
+
+  const jump = useCallback((delta: number) => {
+    const audio = audioRef.current;
+    if (audio) seekTo(audio.currentTime + delta);
+  }, [audioRef, seekTo]);
+
   const togglePlay = useCallback(() => {
     if (!started) {
       setStarted(true);
@@ -298,12 +309,27 @@ export function SwipeDeck({ playlist, autoStart, onCountChange, onChangePlaylist
       else if (e.key === "ArrowRight") { e.preventDefault(); if (started) decide("add"); }
       else if (e.key === "z" || e.key === "Z" || e.key === "Backspace") { e.preventDefault(); undo(); }
       else if (e.key === "m" || e.key === "M") { e.preventDefault(); toggleMute(); }
+      else if (e.key === "j" || e.key === "J") { e.preventDefault(); jump(-JUMP_SECONDS); }
+      else if (e.key === "l" || e.key === "L") { e.preventDefault(); jump(JUMP_SECONDS); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [decide, undo, started, toggleMute]);
+  }, [decide, undo, started, toggleMute, jump]);
 
   const showEmpty = exhausted && queue.length === 0;
+
+  // Until the audio reports its real length, fall back to the length the backend knows.
+  const topPlayback: Playback | null = top ? (() => {
+    const duration = position.duration || top.track.durationSeconds;
+    const snippetStart = duration * top.startRatio;
+    return {
+      current: position.current,
+      duration,
+      snippetStart,
+      snippetEnd: Math.min(duration, snippetStart + SNIPPET_SECONDS),
+      free,
+    };
+  })() : null;
 
   return (
     <div className="relative flex flex-1 flex-col items-center justify-center gap-6 px-4 pb-6 pt-2 min-h-0">
@@ -385,8 +411,8 @@ export function SwipeDeck({ playlist, autoStart, onCountChange, onChangePlaylist
                 stackIndex={index}
                 enterFrom={returning?.id === item.track.id ? returning.dir : null}
                 isPlaying={started && isPlaying && index === 0}
-                progress={index === 0 ? progress : 0}
-                pulse={pulse}
+                playback={index === 0 ? topPlayback : null}
+                onSeek={seekTo}
                 onDecide={decide}
                 onTogglePlay={togglePlay}
               />
@@ -451,7 +477,7 @@ export function SwipeDeck({ playlist, autoStart, onCountChange, onChangePlaylist
 
       {!showEmpty && (
         <p className="hidden md:block text-xs text-zinc-600">
-          ← skip · → add · Z undo · Space play/pause · M mute · tap the card to pause
+          ← skip · → add · Z undo · J/L ±15s · drag the top bar to scrub · Space play/pause · M mute
         </p>
       )}
     </div>

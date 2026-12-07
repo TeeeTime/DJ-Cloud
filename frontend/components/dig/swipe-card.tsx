@@ -1,11 +1,12 @@
 "use client";
 
 import React from "react";
-import { animate, motion, MotionValue, PanInfo, useMotionValue, useTransform } from "motion/react";
+import { animate, motion, PanInfo, useMotionValue, useTransform } from "motion/react";
 import { Disc3, Shuffle, Sparkles, Target } from "lucide-react";
 import { useCover } from "@/lib/cover-cache";
 import { cn } from "@/lib/utils";
 import type { DigItem, SwipeDirection } from "@/components/dig/dig-types";
+import { Playback, ScrubBar } from "@/components/dig/scrub-bar";
 
 const SWIPE_DISTANCE = 120;
 const SWIPE_VELOCITY = 650;
@@ -52,15 +53,14 @@ interface SwipeCardProps {
   /** Set for a card restored by undo: it enters from this side instead of fading in. */
   enterFrom: SwipeDirection | null;
   isPlaying: boolean;
-  /** Snippet progress 0..1, top card only. */
-  progress: number;
-  /** Bass pulse 0..1, drives a subtle scale/glow on the top card. */
-  pulse: MotionValue<number>;
+  /** Whole-track position + snippet window; top card only. */
+  playback: Playback | null;
+  onSeek: (seconds: number) => void;
   onDecide: (dir: SwipeDirection) => void;
   onTogglePlay: () => void;
 }
 
-export function SwipeCard({ item, stackIndex, enterFrom, isPlaying, progress, pulse, onDecide, onTogglePlay }: SwipeCardProps) {
+export function SwipeCard({ item, stackIndex, enterFrom, isPlaying, playback, onSeek, onDecide, onTogglePlay }: SwipeCardProps) {
   const isTop = stackIndex === 0;
   const { track } = item;
   const cover = useCover(track.id, track.coverVersion, 512);
@@ -74,7 +74,6 @@ export function SwipeCard({ item, stackIndex, enterFrom, isPlaying, progress, pu
     [-160, 0, 160],
     ["0 0 70px 4px rgba(244,63,94,0.55)", "0 25px 60px -15px rgba(0,0,0,0.9)", "0 0 70px 4px rgba(16,185,129,0.55)"]
   );
-  const pulseScale = useTransform(pulse, [0, 1], [1, 1.025]);
 
   const draggedRef = React.useRef(false);
 
@@ -122,7 +121,7 @@ export function SwipeCard({ item, stackIndex, enterFrom, isPlaying, progress, pu
           "relative h-full w-full overflow-hidden rounded-3xl border border-white/10 bg-zinc-950",
           isTop ? "cursor-grab" : "pointer-events-none"
         )}
-        style={{ boxShadow: isTop ? glow : undefined, scale: isTop ? pulseScale : 1 }}
+        style={{ boxShadow: isTop ? glow : undefined }}
       >
         {/* Artwork */}
         <div className="absolute inset-0" style={{ background: fallbackGradient(track.id) }} />
@@ -136,12 +135,8 @@ export function SwipeCard({ item, stackIndex, enterFrom, isPlaying, progress, pu
           <img src={cover} alt="" draggable={false} className="absolute inset-0 h-full w-full object-cover" />
         )}
 
-        {/* Snippet progress, stories-style */}
-        {isTop && (
-          <div className="absolute top-3 left-4 right-4 h-1 rounded-full bg-white/20 overflow-hidden">
-            <div className="h-full bg-white rounded-full transition-[width] duration-300 ease-linear" style={{ width: `${progress * 100}%` }} />
-          </div>
-        )}
+        {/* Whole-track scrub bar with the snippet window highlighted */}
+        {isTop && playback && <ScrubBar playback={playback} onSeek={onSeek} />}
 
         {/* Tier badge + spinning disc */}
         <div className="absolute top-7 left-4 right-4 flex items-start justify-between gap-2">
