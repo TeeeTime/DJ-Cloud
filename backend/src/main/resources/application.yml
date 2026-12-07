@@ -79,5 +79,14 @@ app:
       # aubiotrack is one of the precompiled command-line tools bundled with aubio's Windows
       # binaries (aubio.org/download) — not the Python-only unified "aubio tempo" command.
       command: ${AUBIO_COMMAND:aubiotrack}
+      # Detected tempos are halved/doubled until they fall inside this range (fixes e.g. house
+      # detected at 64 or techno at 260). Keep max >= 2 x min. Values inside the range are never
+      # changed, so ambiguous pairs like 87/174 are left as detected: narrow the range to your
+      # library's genres (e.g. 88-176 for house..drum & bass) to resolve those too.
+      min-bpm: ${BPM_MIN:70}
+      # aubio analysis hop in samples (buffer = 4 x hop). Beat times are quantised to it; aubio's
+      # default 512 can't express e.g. 174 BPM (only 172.3 / 178.2). 128 is within ~0.1 BPM.
+      hop-size: ${BPM_HOP_SIZE:128}
+      max-bpm: ${BPM_MAX:200}
     key:
       command: ${KEYFINDER_COMMAND:keyfinder-cli}
