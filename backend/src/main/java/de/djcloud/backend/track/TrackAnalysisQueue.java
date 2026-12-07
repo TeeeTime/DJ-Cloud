@@ -35,14 +35,23 @@ public class TrackAnalysisQueue {
      * a repository round-trip on every poll.
      */
     public void enqueue(Long trackId, String title) {
-        waiting.addLast(new QueuedTrack(trackId, title));
-        executor.execute(() -> processOne(trackId, title));
+        enqueue(trackId, title, false);
     }
 
-    private void processOne(Long trackId, String title) {
+    /**
+     * @param redetectBpmAndKey see {@link TrackAnalysisPipeline#run(Long, boolean, java.util.function.Consumer)}.
+     *                          Held in memory only: if the server restarts before the track is
+     *                          processed, the startup runner re-queues it without the flag.
+     */
+    public void enqueue(Long trackId, String title, boolean redetectBpmAndKey) {
+        waiting.addLast(new QueuedTrack(trackId, title));
+        executor.execute(() -> processOne(trackId, title, redetectBpmAndKey));
+    }
+
+    private void processOne(Long trackId, String title, boolean redetectBpmAndKey) {
         waiting.removeIf(t -> t.trackId().equals(trackId));
         try {
-            pipeline.run(trackId, step -> current = new CurrentTask(trackId, title, step));
+            pipeline.run(trackId, redetectBpmAndKey, step -> current = new CurrentTask(trackId, title, step));
         } finally {
             current = null;
         }

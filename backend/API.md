@@ -514,9 +514,10 @@ uploaded file untouched (it's never partially overwritten).
 
 **On every server startup, every track still `FAILED`** (not `READY`/`QUEUED`/`PROCESSING` ones) **is set
 back to `QUEUED` and put through this pipeline again**, in id order. A re-analysis — whether triggered this
-way or via `POST /api/tracks/{id}/reanalyze` — keeps everything user-editable: title/artists/genres are
-re-embedded from the DB, the cover is carried over from the current file, and any existing `bpm`/`key` is
-kept (BPM/key detection only runs for whichever of the two is still unset). A previously `READY` track that
+way or via `POST /api/tracks/{id}/reanalyze` — keeps title/artists/genres (re-embedded from the DB) and
+the cover (carried over from the current file). On upload and on the automatic startup retry, any existing
+`bpm`/`key` (e.g. from the file's tags) is kept and detection only runs for whichever of the two is unset;
+`POST /api/tracks/{id}/reanalyze` instead always re-detects both and overwrites them (see there). A previously `READY` track that
 now fails a step becomes `FAILED`. Poll `GET /api/tracks/queue` for live progress, including which of the
 five steps (`VALIDATION`, `REMUX`, `PREVIEW_GENERATION`, `BPM_ANALYSIS`, `KEY_ANALYSIS`) is currently
 running.
@@ -645,6 +646,11 @@ on demand — sets its `status` to `QUEUED` and enqueues it, same as a fresh upl
 above for what the pipeline does and what survives a re-analysis). Works regardless of the track's current
 status, not just `FAILED` — also useful to recover a track stuck `PROCESSING`/`QUEUED` from before a
 server crash, or to simply force a clean re-check of an already-`READY` track.
+
+**BPM and key are always detected again and overwritten**, including values that came from the file's tags,
+an earlier analysis, or a manual edit. If detection fails for one of them, the track keeps its previous
+value for it (and only becomes `FAILED` if it had none). The re-detect request is held in memory: if the
+server restarts before the track is processed, the startup retry re-queues it without re-detection.
 
 Response: `204 No Content`, or `404` if the track doesn't exist.
 

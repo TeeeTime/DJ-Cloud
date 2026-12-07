@@ -39,7 +39,7 @@ class TrackServiceTest {
 
         assertThat(track.getStatus()).isEqualTo(TrackStatus.QUEUED);
         verify(trackRepository).save(track);
-        verify(trackAnalysisQueue).enqueue(1L, "Some Song");
+        verify(trackAnalysisQueue).enqueue(1L, "Some Song", true);
     }
 
     @Test
@@ -49,6 +49,7 @@ class TrackServiceTest {
         assertThatThrownBy(() -> trackService.reanalyze(99L))
                 .isInstanceOfSatisfying(ResponseStatusException.class,
                         ex -> assertThat(ex.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
-        verify(trackAnalysisQueue, never()).enqueue(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyString());
+        verify(trackAnalysisQueue, never()).enqueue(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyBoolean());
     }
 }

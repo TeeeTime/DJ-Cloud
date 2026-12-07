@@ -145,6 +145,45 @@ class TrackAnalysisPipelineTest {
         verify(statusService, never()).markFailed(TRACK_ID);
     }
 
+    @Test
+    void explicitReanalysis_redetectsAndOverwritesExistingBpmAndKey() {
+        TrackAnalysisStatusService.RemuxMetadata analyzed = new TrackAnalysisStatusService.RemuxMetadata("Title",
+                Set.of(), Set.of(), 116, "F#m");
+        when(statusService.findRemuxMetadata(TRACK_ID)).thenReturn(Optional.of(analyzed));
+        stubSuccessfulRemuxAndPreview(analyzed);
+        when(audioDecoder.decodeToWav(remuxOutput)).thenReturn(decodedWav);
+        when(bpmAnalyzer.analyze(decodedWav)).thenReturn(OptionalInt.of(174));
+        when(keyAnalyzer.analyze(decodedWav)).thenReturn(Optional.of("Am"));
+        when(statusService.markReady(TRACK_ID, previewFile.getName(), 174, "Am"))
+                .thenReturn(Optional.of(new TrackAnalysisStatusService.ReadyResult(null)));
+
+        List<AnalysisStep> steps = new ArrayList<>();
+        pipeline.run(TRACK_ID, true, steps::add);
+
+        assertThat(steps).containsExactly(AnalysisStep.VALIDATION, AnalysisStep.REMUX,
+                AnalysisStep.PREVIEW_GENERATION, AnalysisStep.BPM_ANALYSIS, AnalysisStep.KEY_ANALYSIS);
+        verify(statusService).markReady(TRACK_ID, previewFile.getName(), 174, "Am");
+        verify(statusService, never()).markFailed(TRACK_ID);
+    }
+
+    @Test
+    void explicitReanalysis_keepsExistingValuesWhenRedetectionFails() {
+        TrackAnalysisStatusService.RemuxMetadata analyzed = new TrackAnalysisStatusService.RemuxMetadata("Title",
+                Set.of(), Set.of(), 124, "F#m");
+        when(statusService.findRemuxMetadata(TRACK_ID)).thenReturn(Optional.of(analyzed));
+        stubSuccessfulRemuxAndPreview(analyzed);
+        when(audioDecoder.decodeToWav(remuxOutput)).thenReturn(decodedWav);
+        when(bpmAnalyzer.analyze(decodedWav)).thenReturn(OptionalInt.empty());
+        when(keyAnalyzer.analyze(decodedWav)).thenReturn(Optional.empty());
+        when(statusService.markReady(TRACK_ID, previewFile.getName(), 124, "F#m"))
+                .thenReturn(Optional.of(new TrackAnalysisStatusService.ReadyResult(null)));
+
+        pipeline.run(TRACK_ID, true, step -> { });
+
+        verify(statusService).markReady(TRACK_ID, previewFile.getName(), 124, "F#m");
+        verify(statusService, never()).markFailed(TRACK_ID);
+    }
+
     private void stubSuccessfulRemuxAndPreview(TrackAnalysisStatusService.RemuxMetadata metadata) {
         when(audioRemuxer.remux(original, "mp3", remuxOutput, metadata)).thenReturn(true);
         when(audioIntegrityValidator.validate(remuxOutput)).thenReturn(true);
