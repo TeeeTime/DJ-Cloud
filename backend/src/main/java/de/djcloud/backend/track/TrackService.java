@@ -258,7 +258,9 @@ public class TrackService {
         Track track = findOrThrow(id);
         track.setStatus(TrackStatus.QUEUED);
         trackRepository.save(track);
-        trackAnalysisQueue.enqueue(track.getId(), track.getTitle());
+        // An explicit re-analysis always detects BPM and key again (overwriting values from tags,
+        // earlier analyses or manual edits); upload and startup retries keep existing ones.
+        trackAnalysisQueue.enqueue(track.getId(), track.getTitle(), true);
     }
 
     @Transactional

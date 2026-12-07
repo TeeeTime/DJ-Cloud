@@ -37,6 +37,15 @@ class TrackAnalysisPipeline {
     private final KeyAnalyzer keyAnalyzer;
 
     void run(Long trackId, Consumer<AnalysisStep> onStep) {
+        run(trackId, false, onStep);
+    }
+
+    /**
+     * @param redetectBpmAndKey detect BPM and key even if the track already has them (an explicit
+     *                          re-analysis); otherwise existing values (from file tags, an earlier
+     *                          analysis, or the user) are kept and only missing ones are detected
+     */
+    void run(Long trackId, boolean redetectBpmAndKey, Consumer<AnalysisStep> onStep) {
         Optional<String> fileName = statusService.markProcessing(trackId);
         if (fileName.isEmpty()) {
             return; // track was deleted before its turn came up
@@ -111,12 +120,13 @@ class TrackAnalysisPipeline {
                 return;
             }
 
-            // A BPM/key already on the track (from an earlier analysis, or set by the user) is kept
-            // as-is on re-analysis — only missing values are detected.
+            // Normally a BPM/key already on the track (from file tags, an earlier analysis, or set by
+            // the user) is kept and only missing values are detected. An explicit re-analysis
+            // (redetectBpmAndKey) detects both again and overwrites them.
             int bpm = metadata.get().bpm();
             String key = metadata.get().key();
-            boolean needsBpm = bpm <= 0;
-            boolean needsKey = key == null || key.isBlank();
+            boolean needsBpm = redetectBpmAndKey || bpm <= 0;
+            boolean needsKey = redetectBpmAndKey || key == null || key.isBlank();
 
             if (needsBpm || needsKey) {
                 // aubio's plain Windows build (and possibly other analysis tools) can't read mp3
@@ -132,21 +142,25 @@ class TrackAnalysisPipeline {
             if (needsBpm) {
                 onStep.accept(AnalysisStep.BPM_ANALYSIS);
                 OptionalInt detectedBpm = bpmAnalyzer.analyze(decodedWav);
-                if (detectedBpm.isEmpty()) {
+                if (detectedBpm.isPresent()) {
+                    bpm = detectedBpm.getAsInt();
+                } else if (bpm <= 0) {
+                    // nothing to fall back on (a failed re-detection keeps the existing value)
                     fail(trackId, previewFile, null, "BPM analysis");
                     return;
                 }
-                bpm = detectedBpm.getAsInt();
             }
 
             if (needsKey) {
                 onStep.accept(AnalysisStep.KEY_ANALYSIS);
                 Optional<String> detectedKey = keyAnalyzer.analyze(decodedWav);
-                if (detectedKey.isEmpty()) {
+                if (detectedKey.isPresent()) {
+                    key = detectedKey.get();
+                } else if (key == null || key.isBlank()) {
+                    // nothing to fall back on (a failed re-detection keeps the existing value)
                     fail(trackId, previewFile, null, "key analysis");
                     return;
                 }
-                key = detectedKey.get();
             }
 
             Optional<TrackAnalysisStatusService.ReadyResult> ready = statusService.markReady(trackId,
