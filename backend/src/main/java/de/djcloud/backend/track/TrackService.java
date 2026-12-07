@@ -22,6 +22,7 @@ import de.djcloud.backend.artist.Artist;
 import de.djcloud.backend.artist.ArtistRepository;
 import de.djcloud.backend.common.PageResponse;
 import de.djcloud.backend.genre.Genre;
+import de.djcloud.backend.dig.TrackDeclineRepository;
 import de.djcloud.backend.genre.GenreRepository;
 import de.djcloud.backend.playlist.PlaylistTrackRepository;
 import lombok.RequiredArgsConstructor;
@@ -36,6 +37,7 @@ public class TrackService {
     private final TrackStorageService trackStorageService;
     private final AudioMetadataWriter audioMetadataWriter;
     private final PlaylistTrackRepository playlistTrackRepository;
+    private final TrackDeclineRepository trackDeclineRepository;
     private final TrackAnalysisQueue trackAnalysisQueue;
 
     /**
@@ -268,6 +270,7 @@ public class TrackService {
         // clear this track's playlist memberships first, so no playlist is left pointing at a track
         // id that no longer exists
         playlistTrackRepository.deleteByTrackId(id);
+        trackDeclineRepository.deleteByTrackId(id);
 
         trackRepository.delete(track);
         trackStorageService.deleteByFileName(track.getFileName());

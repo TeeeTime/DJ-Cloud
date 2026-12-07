@@ -466,3 +466,36 @@ export const playlistsApi = {
 
   downloadUrl: (id: number) => `${API_BASE_URL}/api/playlists/${id}/download`,
 };
+
+export type DigTier = "DIRECT" | "SIBLING" | "WILDCARD";
+
+export interface DigCardResponse {
+  track: TrackResponse;
+  tier: DigTier;
+  /** DIRECT: the shared playlist genre. SIBLING: the sibling genre that got it picked. */
+  matchedGenre: string | null;
+  /** SIBLING only: the playlist genre matchedGenre is related to. */
+  viaGenre: string | null;
+}
+
+/** Crate Digger (see backend API.md). EDITOR/ADMIN only. */
+export const digApi = {
+  /** Resolves to null when the deck is exhausted (204). */
+  next: async (playlistId: number, exclude: number[], token: string) => {
+    const qs = exclude.length ? `?exclude=${exclude.join(",")}` : "";
+    const card = await request<DigCardResponse | undefined>(`/api/dig/${playlistId}/next${qs}`, { method: "GET" }, token);
+    return card ?? null;
+  },
+
+  genres: (playlistId: number, token: string) =>
+    request<string[]>(`/api/dig/${playlistId}/genres`, { method: "GET" }, token),
+
+  decline: (playlistId: number, trackId: number, token: string) =>
+    request<void>(`/api/dig/${playlistId}/declines`, { method: "POST", body: JSON.stringify({ trackId }) }, token),
+
+  undoDecline: (playlistId: number, trackId: number, token: string) =>
+    request<void>(`/api/dig/${playlistId}/declines/${trackId}`, { method: "DELETE" }, token),
+
+  restart: (playlistId: number, token: string) =>
+    request<void>(`/api/dig/${playlistId}/declines`, { method: "DELETE" }, token),
+};

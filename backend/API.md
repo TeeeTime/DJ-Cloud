@@ -1164,6 +1164,71 @@ A `trackId` that doesn't exist, or that isn't in any playlist, simply returns `[
 
 ---
 
+## Crate Digger (`/api/dig/{playlistId}/...`)
+
+Swipe-style track discovery for one playlist. **Every endpoint requires a JWT with role `EDITOR` or
+`ADMIN`, and edit permission on the playlist** (same rule as `POST /api/playlists/{id}/tracks`).
+Errors on every endpoint: `404` if the playlist doesn't exist, `403` if the caller can't edit it.
+
+Recommendations are recomputed from the playlist on every call, from three pools. All of them
+exclude tracks already in the playlist, tracks the caller declined **for this playlist**, and tracks
+whose status isn't `READY`:
+- `DIRECT`: tracks sharing a genre with the playlist.
+- `SIBLING`: tracks carrying a *sibling* genre, meaning a genre that appears on some track next to
+  one of the playlist's genres but isn't one of them.
+- `WILDCARD`: any remaining track, used only once `DIRECT` and `SIBLING` are both empty, or when the
+  playlist has no genres yet.
+
+While both `DIRECT` and `SIBLING` have candidates, a card comes from `DIRECT` about 70% of the time.
+Within a pool the pick is uniformly random. Adding a track with a new genre (via
+`POST /api/playlists/{id}/tracks`) widens the pools from the next call onwards.
+
+### `GET /api/dig/{playlistId}/next`
+
+Query params: `exclude` (optional, repeatable or comma-separated track ids). These are cards the
+client already has queued, so the same card isn't served twice.
+
+Response `200`:
+```json
+{
+  "track": { "id": 42, "title": "...", "...": "same shape as GET /api/tracks/{id}" },
+  "tier": "SIBLING",
+  "matchedGenre": "Deep House",
+  "viaGenre": "Techno"
+}
+```
+`matchedGenre` is the playlist genre the track shares (`DIRECT`) or the sibling genre that got it
+picked (`SIBLING`). `viaGenre` is set only for `SIBLING`: the playlist genre `matchedGenre` is
+related to. Both are `null` for `WILDCARD`.
+
+Response `204` (no body): every candidate has been added or declined. Restart with
+`DELETE /api/dig/{playlistId}/declines`.
+
+### `GET /api/dig/{playlistId}/genres`
+
+Response `200`: the playlist's distinct genre names, sorted, e.g. `["Deep House", "Techno"]`.
+
+### `POST /api/dig/{playlistId}/declines`
+
+Records a skip for this playlist and caller. Declining the same track twice is a no-op.
+
+Request:
+```json
+{ "trackId": 42 }
+```
+Response `204`. `404` `"Track not found"` if `trackId` doesn't exist.
+
+### `DELETE /api/dig/{playlistId}/declines/{trackId}`
+
+Undoes one skip. Response `204`, also when there was nothing to undo.
+
+### `DELETE /api/dig/{playlistId}/declines`
+
+Restarts the deck: forgets all of the caller's skips for this playlist. Other users' skips and other
+playlists are untouched. Response `204`.
+
+---
+
 ## Not yet implemented
 
 Flagging gaps a frontend might expect but that don't exist yet: no "forgot password" email flow (only

@@ -3,12 +3,12 @@
 import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutGrid, Library, ListMusic, Disc3, Globe, CloudCheck } from "lucide-react";
+import { LayoutGrid, Library, ListMusic, Disc3, Globe, CloudCheck, Layers } from "lucide-react";
 import { usePlayer } from "@/components/providers/player-provider";
 import { usePlaylists } from "@/components/providers/playlist-provider";
 import { useGenres } from "@/components/providers/genre-provider";
 import { useAuth } from "@/components/providers/auth-provider";
-import { AuroraText } from "@/components/ui/aurora-text";
+import { BrandLogo } from "@/components/layout/brand-logo";
 import { ProfileMenu } from "@/components/layout/profile-menu";
 import { CreatePlaylistDialog } from "@/components/views/create-playlist-dialog";
 
@@ -29,13 +29,9 @@ export function Sidebar({ isMobile = false, onNavigate }: { isMobile?: boolean; 
   return (
     <aside className={`bg-black ambient-surface-sidebar flex-col shrink-0 h-full ${isMobile ? 'w-full flex' : 'w-64 border-r border-zinc-900 hidden md:flex z-20'}`}>
       {/* Brand */}
-      <Link href="/" onClick={() => onNavigate?.()}>
-        <div className="h-20 flex items-center px-6 border-b border-zinc-900 cursor-pointer group">
-          <h1 className="text-xl font-black tracking-tighter group-hover:scale-105 transition-transform origin-left">
-            <AuroraText colors={["#ffffff", "#a1a1aa", "#52525b", "#ffffff"]}>DJ-CLOUD</AuroraText>
-          </h1>
-        </div>
-      </Link>
+      <div className="h-20 flex items-center px-6 border-b border-zinc-900">
+        <BrandLogo onNavigate={onNavigate} className="h-full w-full" />
+      </div>
 
       {/* Navigation */}
       <div className="flex-1 overflow-y-auto py-6 px-3 flex flex-col gap-8 no-scrollbar">
@@ -69,6 +65,19 @@ export function Sidebar({ isMobile = false, onNavigate }: { isMobile?: boolean; 
               All Playlists
             </button>
           </Link>
+          {canCreatePlaylist && (
+            <Link href="/dig" onClick={() => onNavigate?.()}>
+              <button
+                className="w-full flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-md transition-colors text-zinc-400 hover:bg-zinc-900/50 hover:text-white group"
+              >
+                <Layers className="w-4 h-4 group-hover:rotate-12 transition-transform" />
+                Crate Digger
+                <span className="ml-auto text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-gradient-to-r from-fuchsia-500/20 to-cyan-500/20 text-fuchsia-200 border border-fuchsia-500/20">
+                  New
+                </span>
+              </button>
+            </Link>
+          )}
         </div>
 
         {/* Playlists */}

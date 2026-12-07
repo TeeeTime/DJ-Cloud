@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useMemo, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { Track, isPlayableStatus } from "@/lib/data";
 import { tracksApi, authApi, TrackFilters } from "@/lib/api";
 import { usePagedTracks, FetchTracksPageParams } from "@/lib/use-paged-tracks";
@@ -59,6 +59,14 @@ interface PlayerContextType {
   // True while handleAudioError is minting a fresh media token and reloading the <audio> src —
   // BottomPlayer's play/pause-sync effect must not call .play() during this window (see there).
   audioNeedsRetry: boolean;
+  // Plays `track` starting at `startRatio` (0..1) of its length instead of from 0 — Crate Digger's
+  // mid-track snippets. The seek happens once the element has loaded the new track's metadata.
+  playSnippet: (track: Track, startRatio: number) => void;
+  // Playback volume 0..100, persisted in localStorage. Lives here (not in BottomPlayer) so pages
+  // that hide the bottom bar, like Crate Digger, share the same value.
+  volume: number;
+  setVolume: (value: number) => void;
+  toggleMute: () => void;
 }
 
 const PlayerContext = createContext<PlayerContextType | undefined>(undefined);
@@ -69,6 +77,19 @@ const AMBIENT_STORAGE_KEY = "djcloud_ambient_mode";
 const AMBIENT_INTENSITY_STORAGE_KEY = "djcloud_ambient_intensity";
 const AMBIENT_AUDIO_REACTIVE_STORAGE_KEY = "djcloud_ambient_audio_reactive";
 const DEFAULT_AMBIENT_INTENSITY = 50;
+const VOLUME_STORAGE_KEY = "djcloud_volume";
+const DEFAULT_VOLUME = 80;
+
+function loadStoredVolume(): number {
+  if (typeof window === "undefined") return DEFAULT_VOLUME;
+  try {
+    const saved = localStorage.getItem(VOLUME_STORAGE_KEY);
+    const parsed = saved !== null ? parseFloat(saved) : NaN;
+    return !isNaN(parsed) ? Math.max(0, Math.min(100, parsed)) : DEFAULT_VOLUME;
+  } catch {
+    return DEFAULT_VOLUME;
+  }
+}
 
 function loadStoredAmbient(): boolean {
   if (typeof window === "undefined") return false;
@@ -225,6 +246,58 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     }
   }, [currentTrack, authToken, retriedAudioSrc]);
 
+  const [volume, setVolumeState] = useState(loadStoredVolume);
+  // Last non-zero volume, so unmuting has something to restore to — whether volume hit 0 via the
+  // mute button or by dragging the slider all the way down.
+  const previousVolumeRef = React.useRef(volume > 0 ? volume : DEFAULT_VOLUME);
+
+  const setVolume = useCallback((value: number) => {
+    if (typeof value !== "number" || isNaN(value)) return;
+    const clamped = Math.max(0, Math.min(100, value));
+    if (clamped > 0) previousVolumeRef.current = clamped;
+    setVolumeState(clamped);
+  }, []);
+
+  const toggleMute = useCallback(() => {
+    setVolumeState(v => (v === 0 ? previousVolumeRef.current : 0));
+  }, []);
+
+  // Push volume to the <audio> element and persist it.
+  useEffect(() => {
+    if (audioRef.current) audioRef.current.volume = volume / 100;
+    try {
+      localStorage.setItem(VOLUME_STORAGE_KEY, volume.toString());
+    } catch {
+      // Storage may be unavailable (private browsing, blocked site data, etc.) — volume still
+      // works for this session, it just won't persist.
+    }
+  }, [volume]);
+
+  // Start offset waiting for the next loadedmetadata (see playSnippet).
+  const pendingStartRatioRef = React.useRef<number | null>(null);
+
+  const playSnippet = useCallback((track: Track, startRatio: number) => {
+    const audio = audioRef.current;
+    const ratio = Math.min(0.95, Math.max(0, startRatio));
+    if (audio && currentTrack?.id === track.id && audio.readyState >= HTMLMediaElement.HAVE_METADATA) {
+      // Same track already loaded (e.g. undo brought it back): no loadedmetadata will fire again.
+      pendingStartRatioRef.current = null;
+      audio.currentTime = audio.duration * ratio;
+    } else {
+      pendingStartRatioRef.current = ratio;
+    }
+    setSelectedTrack(track);
+    setIsPlaying(true);
+  }, [currentTrack?.id]);
+
+  const handleLoadedMetadata = useCallback(() => {
+    const audio = audioRef.current;
+    const ratio = pendingStartRatioRef.current;
+    if (!audio || ratio === null || !Number.isFinite(audio.duration)) return;
+    pendingStartRatioRef.current = null;
+    audio.currentTime = audio.duration * ratio;
+  }, []);
+
   const handleSort = (key: keyof Track) => {
     let direction: 'asc' | 'desc' = 'asc';
     if (sortConfig && sortConfig.key === key && sortConfig.direction === 'asc') {
@@ -273,6 +346,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setAmbientIntensity,
       ambientAudioReactive,
       setAmbientAudioReactive,
+      playSnippet,
+      volume,
+      setVolume,
+      toggleMute,
     }}>
       {/* Hidden Audio Element for actual playback */}
       <audio
@@ -281,6 +358,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         crossOrigin="anonymous"
         onEnded={() => setIsPlaying(false)}
         onError={handleAudioError}
+        onLoadedMetadata={handleLoadedMetadata}
         preload="metadata"
       />
       {children}

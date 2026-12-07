@@ -9,9 +9,16 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { useAuth } from "@/components/providers/auth-provider";
 import { usePlaylists } from "@/components/providers/playlist-provider";
-import { ApiError, playlistsApi } from "@/lib/api";
+import { ApiError, PlaylistResponse, playlistsApi } from "@/lib/api";
 
-export function CreatePlaylistDialog() {
+interface CreatePlaylistDialogProps {
+  /** Custom trigger element; defaults to the sidebar's small "+" button. */
+  trigger?: React.ReactElement;
+  /** Called with the new playlist instead of navigating to its page. */
+  onCreated?: (playlist: PlaylistResponse) => void;
+}
+
+export function CreatePlaylistDialog({ trigger, onCreated }: CreatePlaylistDialogProps = {}) {
   const { token } = useAuth();
   const { refreshPlaylists } = usePlaylists();
   const router = useRouter();
@@ -37,7 +44,11 @@ export function CreatePlaylistDialog() {
       await refreshPlaylists();
       setOpen(false);
       resetState();
-      router.push(`/playlist/${created.id}`);
+      if (onCreated) {
+        onCreated(created);
+      } else {
+        router.push(`/playlist/${created.id}`);
+      }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not create playlist. Please try again.");
     } finally {
@@ -47,11 +58,11 @@ export function CreatePlaylistDialog() {
 
   return (
     <Dialog open={open} onOpenChange={(next) => { setOpen(next); if (!next) resetState(); }}>
-      <DialogTrigger render={
+      <DialogTrigger render={trigger ?? (
         <button className="flex items-center justify-center h-5 w-5 text-zinc-500 hover:text-white hover:bg-zinc-800/50 rounded transition-colors">
           <Plus className="w-3.5 h-3.5" />
         </button>
-      } />
+      )} />
       <DialogContent className="bg-zinc-950 border-zinc-900 text-white sm:max-w-sm rounded-xl p-6">
         <DialogHeader className="mb-6">
           <DialogTitle className="text-xl font-semibold">New Playlist</DialogTitle>
