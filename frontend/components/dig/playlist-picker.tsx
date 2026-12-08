@@ -4,7 +4,6 @@ import React from "react";
 import { motion } from "motion/react";
 import { AlertCircle, Loader2, Plus, UserRound, UsersRound } from "lucide-react";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { AuroraText } from "@/components/ui/aurora-text";
 import { CreatePlaylistDialog } from "@/components/views/create-playlist-dialog";
 import type { PlaylistResponse } from "@/lib/api";
 
@@ -16,22 +15,24 @@ interface PlaylistPickerProps {
 }
 
 const cardMotion = {
-  hidden: { opacity: 0, y: 24, scale: 0.96 },
-  show: (i: number) => ({ opacity: 1, y: 0, scale: 1, transition: { delay: 0.05 * i, type: "spring" as const, stiffness: 260, damping: 24 } }),
+  hidden: { opacity: 0, y: 18, scale: 0.98 },
+  show: (i: number) => ({ opacity: 1, y: 0, scale: 1, transition: { delay: 0.035 * i, type: "spring" as const, stiffness: 280, damping: 26 } }),
 };
 
 export function PlaylistPicker({ playlists, loading, error, onPick }: PlaylistPickerProps) {
   return (
     <div className="flex-1 overflow-y-auto">
       <div className="mx-auto max-w-5xl px-4 py-10 md:px-8 md:py-16">
-        <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }} className="mb-10 md:mb-14 text-center">
-          <p className="mb-3 text-xs font-semibold uppercase tracking-[0.3em] text-zinc-500">Crate Digger</p>
+        <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35 }} className="mb-10 md:mb-14 text-center">
+          <p className="mb-3 text-xs font-semibold uppercase tracking-[0.28em] text-zinc-500">
+            Crate Digger
+          </p>
           <h1 className="text-4xl md:text-6xl font-black tracking-tighter text-white">
-            Pick a crate to <AuroraText colors={["#e879f9", "#818cf8", "#22d3ee", "#e879f9"]}>fill</AuroraText>
+            Pick a crate to fill
           </h1>
           <p className="mx-auto mt-4 max-w-xl text-sm md:text-base text-zinc-400">
-            Swipe through snippets picked from your playlist&apos;s genres and their neighbours.
-            Right to add, left to skip. Every new genre you add opens up more of the library.
+            Swipe through drops matched to your playlist&apos;s genres and tempo.
+            Right to add, left to skip.
           </p>
         </motion.div>
 
@@ -58,7 +59,6 @@ export function PlaylistPicker({ playlists, loading, error, onPick }: PlaylistPi
             />
           </motion.div>
 
-          {/* Same card as the All Playlists view (playlist-browser-view.tsx), but picking instead of linking. */}
           {playlists.map((pl, i) => (
             <motion.button
               key={pl.id}
@@ -71,7 +71,7 @@ export function PlaylistPicker({ playlists, loading, error, onPick }: PlaylistPi
               onClick={() => onPick(pl)}
               className="block group text-left"
             >
-              <Card className="h-full hover:ring-foreground/20 hover:bg-zinc-900/40 transition-colors cursor-pointer">
+              <Card className="h-full hover:ring-foreground/20 hover:bg-zinc-900/50 transition-colors cursor-pointer">
                 <CardHeader>
                   <CardTitle className="min-w-0">
                     <span className="truncate block" title={pl.name}>{pl.name}</span>
@@ -83,8 +83,6 @@ export function PlaylistPicker({ playlists, loading, error, onPick }: PlaylistPi
                 </CardHeader>
                 <CardContent>
                   {pl.topGenres.length > 0 ? (
-                    // Same look as GenreLinks' "badge" variant, minus the navigation: a click here
-                    // should pick the playlist, not leave the page.
                     <div className="flex flex-wrap gap-1.5">
                       {pl.topGenres.map(g => (
                         <span key={g} className="text-xs text-zinc-300 border border-zinc-700 bg-zinc-800 px-2 py-0.5 rounded-full">{g}</span>

@@ -476,13 +476,34 @@ export interface DigCardResponse {
   matchedGenre: string | null;
   /** SIBLING only: the playlist genre matchedGenre is related to. */
   viaGenre: string | null;
+  /** Precomputed 96-bar normalized waveform peaks (0..100), or null when unavailable. */
+  waveformPeaks: number[] | null;
+  /** Estimated high-energy drop/chorus start ratio (0..1), or null when unavailable. */
+  dropStartRatio: number | null;
+  /** Median BPM of the target playlist, or null if no tracks in the playlist have BPM yet. */
+  playlistAvgBpm: number | null;
+  /** True when the track's Camelot key mixes harmonically with the playlist. */
+  harmonicMatch: boolean;
+  /** Canonical Camelot key in the playlist that this track pairs with, or null. */
+  matchedKey: string | null;
+  /** Unswiped READY candidates matching active filters (including this card). */
+  remainingCount: number;
+}
+
+export interface DigNextOptions {
+  bpmMatch?: boolean;
+  harmonic?: boolean;
 }
 
 /** Crate Digger (see backend API.md). EDITOR/ADMIN only. */
 export const digApi = {
   /** Resolves to null when the deck is exhausted (204). */
-  next: async (playlistId: number, exclude: number[], token: string) => {
-    const qs = exclude.length ? `?exclude=${exclude.join(",")}` : "";
+  next: async (playlistId: number, exclude: number[], token: string, options?: DigNextOptions) => {
+    const params = new URLSearchParams();
+    if (exclude.length) params.set("exclude", exclude.join(","));
+    if (options?.bpmMatch) params.set("bpmMatch", "true");
+    if (options?.harmonic) params.set("harmonic", "true");
+    const qs = params.toString() ? `?${params.toString()}` : "";
     const card = await request<DigCardResponse | undefined>(`/api/dig/${playlistId}/next${qs}`, { method: "GET" }, token);
     return card ?? null;
   },

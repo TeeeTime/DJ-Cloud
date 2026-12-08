@@ -36,6 +36,10 @@ public interface PlaylistTrackRepository extends JpaRepository<PlaylistTrack, Pl
             + "join pt.track.genres g where pt.playlist.id in :playlistIds group by pt.playlist.id, g.name")
     List<PlaylistGenreCountRow> genreCountsGroupedByPlaylistIds(@Param("playlistIds") List<Long> playlistIds);
 
+    /** BPM and musical key of every track currently in one playlist, for Crate Digger's DJ profile. */
+    @Query("select pt.track.bpm, pt.track.key from PlaylistTrack pt where pt.playlist.id = :playlistId")
+    List<Object[]> findTrackBpmAndKeyByPlaylistId(@Param("playlistId") Long playlistId);
+
     /**
      * Every pre-existing {@code (playlist_id, track_id)} pair still missing a {@code position}, in
      * SQLite's own physical row-insertion order ({@code rowid}) per playlist — the best available

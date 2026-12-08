@@ -129,6 +129,32 @@ class DigServiceIntegrationTest {
                 .hasMessageContaining("Not allowed");
     }
 
+    @Test
+    void bpmMatchAndHarmonicFiltersRestrictCandidatesAndReportCompatibility() {
+        t1.setBpm(132);
+        t1.setKey("8A");
+        trackRepository.save(t1);
+
+        t2.setBpm(134); // within ±8 BPM
+        t2.setKey("9A"); // adjacent Camelot key
+        trackRepository.save(t2);
+
+        t3.setBpm(160); // outside ±8 BPM
+        t3.setKey("3B"); // not harmonic with 8A
+        trackRepository.save(t3);
+
+        t4.setBpm(128); // within ±8 BPM
+        t4.setKey("8B"); // relative major/minor
+        trackRepository.save(t4);
+
+        DigCardResponse filtered = digService.next(playlist.getId(), List.of(), true, true, editor).orElseThrow();
+        assertThat(filtered.track().id()).isIn(t2.getId(), t4.getId());
+        assertThat(filtered.playlistAvgBpm()).isEqualTo(132);
+        assertThat(filtered.harmonicMatch()).isTrue();
+        assertThat(filtered.matchedKey()).isEqualTo("8A");
+        assertThat(filtered.remainingCount()).isGreaterThanOrEqualTo(2);
+    }
+
     /** Draws cards (excluding what's been drawn, like the client's queue) until the first WILDCARD. */
     private Map<Long, DigCardResponse> drawUntilWildcard(Playlist target, AppUserDetails caller) {
         Map<Long, DigCardResponse> drawn = new HashMap<>();

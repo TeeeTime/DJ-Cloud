@@ -1180,13 +1180,19 @@ whose status isn't `READY`:
   playlist has no genres yet.
 
 While both `DIRECT` and `SIBLING` have candidates, a card comes from `DIRECT` about 70% of the time.
-Within a pool the pick is uniformly random. Adding a track with a new genre (via
+Within a pool, a small random sample is weighted by BPM proximity (including half/double-time) and
+Camelot harmonic compatibility against the playlist's profile. Adding a track with a new genre (via
 `POST /api/playlists/{id}/tracks`) widens the pools from the next call onwards.
 
 ### `GET /api/dig/{playlistId}/next`
 
-Query params: `exclude` (optional, repeatable or comma-separated track ids). These are cards the
-client already has queued, so the same card isn't served twice.
+Query params:
+- `exclude` (optional, repeatable or comma-separated track ids): cards the client already has queued,
+  so the same card isn't served twice.
+- `bpmMatch` (optional boolean, default `false`): when `true` (and the playlist has tracks with BPM),
+  restricts candidates to within ±8 BPM (or half/double-time) of the playlist's median BPM.
+- `harmonic` (optional boolean, default `false`): when `true` (and the playlist has tracks with
+  Camelot keys), restricts candidates to Camelot-compatible keys (same key, ±1 on wheel, or A↔B).
 
 Response `200`:
 ```json
@@ -1194,12 +1200,20 @@ Response `200`:
   "track": { "id": 42, "title": "...", "...": "same shape as GET /api/tracks/{id}" },
   "tier": "SIBLING",
   "matchedGenre": "Deep House",
-  "viaGenre": "Techno"
+  "viaGenre": "Techno",
+  "waveformPeaks": [12, 18, 45, "... 96 ints 0..100 or null"],
+  "dropStartRatio": 0.412,
+  "playlistAvgBpm": 132,
+  "harmonicMatch": true,
+  "matchedKey": "8A",
+  "remainingCount": 37
 }
 ```
 `matchedGenre` is the playlist genre the track shares (`DIRECT`) or the sibling genre that got it
 picked (`SIBLING`). `viaGenre` is set only for `SIBLING`: the playlist genre `matchedGenre` is
-related to. Both are `null` for `WILDCARD`.
+related to. Both are `null` for `WILDCARD`. `waveformPeaks` and `dropStartRatio` are precomputed
+during track analysis (or computed lazily on first dig) and may be `null` if audio analysis was
+unavailable.
 
 Response `204` (no body): every candidate has been added or declined. Restart with
 `DELETE /api/dig/{playlistId}/declines`.

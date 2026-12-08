@@ -4,7 +4,6 @@ import React, { useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
 import { useAuth } from "@/components/providers/auth-provider";
-import { usePlayer } from "@/components/providers/player-provider";
 import { usePlaylists } from "@/components/providers/playlist-provider";
 import { ApiError, PlaylistResponse, playlistsApi } from "@/lib/api";
 import { DigTopBar } from "@/components/dig/dig-top-bar";
@@ -15,10 +14,12 @@ import { SwipeDeck } from "@/components/dig/swipe-deck";
  * Crate Digger: a standalone page (no library sidebar/bottom player) where an editor picks a
  * playlist and swipes through recommended track snippets. The chosen playlist lives in
  * `?playlist=<id>` so the deck survives a refresh.
+ *
+ * Intentionally leaves its root background transparent so the parent page's `ambient-surface-page`
+ * (and Ambient Mode's WebGL shader behind it) shines straight through.
  */
 export function DigView() {
   const { token, user } = useAuth();
-  const { ambientMode } = usePlayer();
   const { refreshPlaylists } = usePlaylists();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -48,10 +49,12 @@ export function DigView() {
 
   useEffect(() => {
     if (!token) return;
+    let active = true;
     playlistsApi.list(token, true)
-      .then(list => { setPlaylists(list); setError(null); })
-      .catch(err => setError(err instanceof ApiError ? err.message : "Could not load playlists."))
-      .finally(() => setLoading(false));
+      .then(list => { if (active) { setPlaylists(list); setError(null); } })
+      .catch(err => { if (active) setError(err instanceof ApiError ? err.message : "Could not load playlists."); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [token]);
 
   // The sidebar's playlist counts are stale after a dig session.
@@ -87,22 +90,6 @@ export function DigView() {
 
   return (
     <div className="relative flex flex-1 flex-col overflow-hidden">
-      {/* Backdrop glow (ambient mode brings its own) */}
-      {!ambientMode && (
-        <div className="pointer-events-none absolute inset-0 overflow-hidden">
-          <motion.div
-            className="absolute -left-40 -top-40 h-[32rem] w-[32rem] rounded-full bg-fuchsia-600/20 blur-[120px]"
-            animate={{ x: [0, 80, 0], y: [0, 60, 0] }}
-            transition={{ duration: 18, repeat: Infinity, ease: "easeInOut" }}
-          />
-          <motion.div
-            className="absolute -right-40 -bottom-40 h-[34rem] w-[34rem] rounded-full bg-cyan-500/15 blur-[120px]"
-            animate={{ x: [0, -70, 0], y: [0, -50, 0] }}
-            transition={{ duration: 22, repeat: Infinity, ease: "easeInOut" }}
-          />
-        </div>
-      )}
-
       <DigTopBar
         playlist={selected}
         trackCount={trackCount}
@@ -120,10 +107,10 @@ export function DigView() {
             <motion.div
               key={`deck-${selected.id}`}
               className="relative flex flex-1 flex-col min-h-0"
-              initial={{ opacity: 0, scale: 0.97 }}
+              initial={{ opacity: 0, scale: 0.98 }}
               animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.97 }}
-              transition={{ duration: 0.3 }}
+              exit={{ opacity: 0, scale: 0.98 }}
+              transition={{ duration: 0.22 }}
             >
               <SwipeDeck
                 key={selected.id}
@@ -139,8 +126,8 @@ export function DigView() {
               className="relative flex flex-1 flex-col min-h-0"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
-              exit={{ opacity: 0, y: -20 }}
-              transition={{ duration: 0.3 }}
+              exit={{ opacity: 0, y: -12 }}
+              transition={{ duration: 0.22 }}
             >
               <PlaylistPicker
                 playlists={playlists}

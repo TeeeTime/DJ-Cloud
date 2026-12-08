@@ -72,7 +72,7 @@ export function Sidebar({ isMobile = false, onNavigate }: { isMobile?: boolean; 
               >
                 <Layers className="w-4 h-4 group-hover:rotate-12 transition-transform" />
                 Crate Digger
-                <span className="ml-auto text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-gradient-to-r from-fuchsia-500/20 to-cyan-500/20 text-fuchsia-200 border border-fuchsia-500/20">
+                <span className="ml-auto text-[9px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-zinc-900 text-zinc-300 border border-zinc-800">
                   New
                 </span>
               </button>

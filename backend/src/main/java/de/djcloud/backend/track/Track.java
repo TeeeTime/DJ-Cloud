@@ -74,6 +74,20 @@ public class Track {
     @ColumnDefault("0")
     private long coverVersion;
 
+    /**
+     * Precomputed 96-bar normalized waveform envelope (comma-separated integers 0..100) for Crate
+     * Digger's scrubbable waveform. Kept nullable so SQLite {@code ALTER TABLE ... ADD COLUMN}
+     * succeeds cleanly on existing databases and pre-existing tracks can be backfilled lazily.
+     */
+    @Column(length = 512)
+    private String waveformPeaks;
+
+    /**
+     * Fraction ({@code 0..1}) of the track where the highest-energy 30-second section (the drop /
+     * chorus) begins. Nullable for the same reason as {@link #waveformPeaks}.
+     */
+    private Double dropStartRatio;
+
     @ManyToMany
     @JoinTable(
             name = "track_artist",

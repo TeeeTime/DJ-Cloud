@@ -35,6 +35,7 @@ class TrackAnalysisPipeline {
     private final AudioDecoder audioDecoder;
     private final BpmAnalyzer bpmAnalyzer;
     private final KeyAnalyzer keyAnalyzer;
+    private final WaveformAnalyzer waveformAnalyzer;
 
     void run(Long trackId, Consumer<AnalysisStep> onStep) {
         Optional<String> fileName = statusService.markProcessing(trackId);
@@ -149,14 +150,22 @@ class TrackAnalysisPipeline {
                 key = detectedKey.get();
             }
 
+            // Best-effort waveform + drop detection using the freshly generated preview MP3.
+            // Never fails the track if ffmpeg waveform extraction returns empty.
+            Optional<WaveformAnalyzer.WaveformResult> waveform = waveformAnalyzer.analyze(previewFile);
+
             Optional<TrackAnalysisStatusService.ReadyResult> ready = statusService.markReady(trackId,
                     previewFile.getName(), bpm, key);
             if (ready.isEmpty()) {
                 trackStorageService.deletePreviewByFileName(previewFile.getName());
-            } else if (ready.get().previousPreviewFileName() != null
-                    && !ready.get().previousPreviewFileName().equals(previewFile.getName())) {
-                // re-analysis of an already-analyzed track — the old preview is now unreferenced
-                trackStorageService.deletePreviewByFileName(ready.get().previousPreviewFileName());
+            } else {
+                waveform.ifPresent(w -> statusService.saveWaveform(
+                        trackId, WaveformAnalyzer.encodePeaks(w.peaks()), w.dropStartRatio()));
+                if (ready.get().previousPreviewFileName() != null
+                        && !ready.get().previousPreviewFileName().equals(previewFile.getName())) {
+                    // re-analysis of an already-analyzed track — the old preview is now unreferenced
+                    trackStorageService.deletePreviewByFileName(ready.get().previousPreviewFileName());
+                }
             }
         } catch (Exception ex) {
             log.error("Unexpected error analyzing track {}", trackId, ex);

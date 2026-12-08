@@ -39,6 +39,7 @@ class TrackAnalysisPipelineTest {
     private AudioDecoder audioDecoder;
     private BpmAnalyzer bpmAnalyzer;
     private KeyAnalyzer keyAnalyzer;
+    private WaveformAnalyzer waveformAnalyzer;
     private TrackAnalysisPipeline pipeline;
 
     private File original;
@@ -58,9 +59,11 @@ class TrackAnalysisPipelineTest {
         audioDecoder = mock(AudioDecoder.class);
         bpmAnalyzer = mock(BpmAnalyzer.class);
         keyAnalyzer = mock(KeyAnalyzer.class);
+        waveformAnalyzer = mock(WaveformAnalyzer.class);
+        when(waveformAnalyzer.analyze(any())).thenReturn(Optional.empty());
         pipeline = new TrackAnalysisPipeline(statusService, trackStorageService, audioIntegrityValidator,
                 audioRemuxer, audioMetadataReader, audioMetadataWriter, previewGenerator, audioDecoder, bpmAnalyzer,
-                keyAnalyzer);
+                keyAnalyzer, waveformAnalyzer);
 
         original = new File(tempDir, "original.mp3");
         Files.write(original.toPath(), new byte[] { 1 });

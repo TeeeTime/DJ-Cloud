@@ -15,23 +15,23 @@ const SWIPE_VELOCITY = 650;
 export const cardVariants = {
   enter: (dir: SwipeDirection | null) => ({
     x: dir === "add" ? 520 : dir === "skip" ? -520 : 0,
-    rotate: dir === "add" ? 24 : dir === "skip" ? -24 : 0,
+    rotate: dir === "add" ? 22 : dir === "skip" ? -22 : 0,
     opacity: 0,
-    scale: dir ? 1 : 0.9,
+    scale: dir ? 1 : 0.92,
   }),
   exit: (dir: SwipeDirection | null) => ({
     x: dir === "add" ? 620 : -620,
-    y: 40,
-    rotate: dir === "add" ? 28 : -28,
+    y: 36,
+    rotate: dir === "add" ? 26 : -26,
     opacity: 0,
-    transition: { duration: 0.38, ease: [0.32, 0.72, 0, 1] as const },
+    transition: { duration: 0.34, ease: [0.32, 0.72, 0, 1] as const },
   }),
 };
 
-const TIER_STYLE = {
-  DIRECT: { icon: Target, className: "bg-emerald-500/15 text-emerald-200 border-emerald-400/30" },
-  SIBLING: { icon: Sparkles, className: "bg-fuchsia-500/15 text-fuchsia-200 border-fuchsia-400/30" },
-  WILDCARD: { icon: Shuffle, className: "bg-amber-500/15 text-amber-200 border-amber-400/30" },
+const TIER_META = {
+  DIRECT: { icon: Target },
+  SIBLING: { icon: Sparkles },
+  WILDCARD: { icon: Shuffle },
 } as const;
 
 function tierLabel(item: DigItem): string {
@@ -40,10 +40,19 @@ function tierLabel(item: DigItem): string {
   return "Wildcard";
 }
 
-/** Stable per-track gradient for tracks without cover art. */
+/** Subtle monochrome vinyl-slate fallback for tracks without cover art. */
 function fallbackGradient(id: number): string {
-  const hue = (id * 137) % 360;
-  return `radial-gradient(circle at 30% 20%, hsl(${hue} 80% 45%), transparent 60%), radial-gradient(circle at 80% 90%, hsl(${(hue + 80) % 360} 75% 35%), transparent 55%), #09090b`;
+  const shade = 14 + ((id * 7) % 10);
+  return `radial-gradient(circle at 30% 25%, hsl(0 0% ${shade + 8}%), transparent 60%), #09090b`;
+}
+
+function bpmDeltaLabel(trackBpm: number | null, playlistAvgBpm: number | null): string | null {
+  if (!trackBpm || !playlistAvgBpm) return null;
+  const diff = trackBpm - playlistAvgBpm;
+  if (Math.abs(diff) <= 8) {
+    return diff === 0 ? "±0" : `${diff > 0 ? "+" : ""}${diff}`;
+  }
+  return null;
 }
 
 interface SwipeCardProps {
@@ -66,28 +75,35 @@ export function SwipeCard({ item, stackIndex, enterFrom, isPlaying, playback, on
   const cover = useCover(track.id, track.coverVersion, 512);
 
   const x = useMotionValue(0);
-  const rotate = useTransform(x, [-260, 260], [-18, 18]);
+  const rotate = useTransform(x, [-260, 260], [-16, 16]);
   const addOpacity = useTransform(x, [20, SWIPE_DISTANCE], [0, 1]);
   const skipOpacity = useTransform(x, [-SWIPE_DISTANCE, -20], [1, 0]);
-  const glow = useTransform(
+  const shadow = useTransform(
     x,
     [-160, 0, 160],
-    ["0 0 70px 4px rgba(244,63,94,0.55)", "0 25px 60px -15px rgba(0,0,0,0.9)", "0 0 70px 4px rgba(16,185,129,0.55)"]
+    [
+      "0 24px 60px -12px rgba(244,63,94,0.32)",
+      "0 24px 60px -15px rgba(0,0,0,0.85)",
+      "0 24px 60px -12px rgba(16,185,129,0.32)",
+    ]
   );
 
   const draggedRef = React.useRef(false);
 
   const handleDragEnd = (_: unknown, info: PanInfo) => {
     if (info.offset.x > SWIPE_DISTANCE || info.velocity.x > SWIPE_VELOCITY) {
+      if (typeof navigator !== "undefined" && "vibrate" in navigator) navigator.vibrate?.(10);
       onDecide("add");
     } else if (info.offset.x < -SWIPE_DISTANCE || info.velocity.x < -SWIPE_VELOCITY) {
+      if (typeof navigator !== "undefined" && "vibrate" in navigator) navigator.vibrate?.(10);
       onDecide("skip");
     } else {
       animate(x, 0, { type: "spring", stiffness: 500, damping: 32 });
     }
   };
 
-  const TierIcon = TIER_STYLE[item.tier].icon;
+  const TierIcon = TIER_META[item.tier].icon;
+  const bpmDelta = bpmDeltaLabel(track.bpm, item.playlistAvgBpm);
 
   return (
     <motion.div
@@ -121,13 +137,13 @@ export function SwipeCard({ item, stackIndex, enterFrom, isPlaying, playback, on
           "relative h-full w-full overflow-hidden rounded-3xl border border-white/10 bg-zinc-950",
           isTop ? "cursor-grab" : "pointer-events-none"
         )}
-        style={{ boxShadow: isTop ? glow : undefined }}
+        style={{ boxShadow: isTop ? shadow : undefined }}
       >
         {/* Artwork */}
         <div className="absolute inset-0" style={{ background: fallbackGradient(track.id) }} />
         {cover === null && (
-          <div className="absolute inset-0 flex items-center justify-center">
-            <Disc3 className={cn("w-40 h-40 text-white/15", isTop && isPlaying && "animate-[spin_6s_linear_infinite]")} />
+          <div className="absolute inset-0 flex items-center justify-center pb-24">
+            <Disc3 className={cn("w-36 h-36 text-white/10", isTop && isPlaying && "animate-[spin_6s_linear_infinite]")} />
           </div>
         )}
         {cover && (
@@ -135,18 +151,18 @@ export function SwipeCard({ item, stackIndex, enterFrom, isPlaying, playback, on
           <img src={cover} alt="" draggable={false} className="absolute inset-0 h-full w-full object-cover" />
         )}
 
-        {/* Whole-track scrub bar with the snippet window highlighted */}
-        {isTop && playback && <ScrubBar playback={playback} onSeek={onSeek} />}
+        {/* Top scrim for clean legibility over bright covers */}
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/65 via-black/25 to-transparent" />
 
-        {/* Tier badge + spinning disc */}
-        <div className="absolute top-7 left-4 right-4 flex items-start justify-between gap-2">
-          <span className={cn("inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold backdrop-blur-md", TIER_STYLE[item.tier].className)}>
-            <TierIcon className="w-3 h-3" />
+        {/* Tier pill + subtle spinning disc */}
+        <div className="absolute top-4 left-4 right-4 flex items-start justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/45 px-2.5 py-1 text-[11px] font-medium text-zinc-100 backdrop-blur-md">
+            <TierIcon className="w-3 h-3 text-zinc-300" />
             <span className="truncate max-w-[14rem]">{tierLabel(item)}</span>
           </span>
           {isTop && (
-            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-black/40 backdrop-blur-md border border-white/10">
-              <Disc3 className={cn("w-4 h-4 text-white", isPlaying && "animate-[spin_2s_linear_infinite]")} />
+            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-black/45 backdrop-blur-md border border-white/10">
+              <Disc3 className={cn("w-4 h-4 text-white/80", isPlaying && "animate-[spin_2s_linear_infinite]")} />
             </span>
           )}
         </div>
@@ -154,32 +170,58 @@ export function SwipeCard({ item, stackIndex, enterFrom, isPlaying, playback, on
         {/* Swipe stamps */}
         {isTop && (
           <>
-            <motion.div style={{ opacity: addOpacity }} className="absolute top-20 left-6 -rotate-12 rounded-xl border-4 border-emerald-400 px-4 py-1 text-3xl font-black tracking-widest text-emerald-400 bg-black/20 backdrop-blur-sm">
+            <motion.div style={{ opacity: addOpacity }} className="pointer-events-none absolute top-20 left-6 -rotate-12 rounded-xl border-4 border-emerald-400 px-4 py-1 text-3xl font-black tracking-widest text-emerald-400 bg-black/35 backdrop-blur-sm">
               ADD
             </motion.div>
-            <motion.div style={{ opacity: skipOpacity }} className="absolute top-20 right-6 rotate-12 rounded-xl border-4 border-rose-500 px-4 py-1 text-3xl font-black tracking-widest text-rose-500 bg-black/20 backdrop-blur-sm">
+            <motion.div style={{ opacity: skipOpacity }} className="pointer-events-none absolute top-20 right-6 rotate-12 rounded-xl border-4 border-rose-500 px-4 py-1 text-3xl font-black tracking-widest text-rose-500 bg-black/35 backdrop-blur-sm">
               SKIP
             </motion.div>
           </>
         )}
 
-        {/* Info */}
-        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/80 to-transparent px-5 pb-5 pt-24">
-          <h2 className="text-2xl font-black tracking-tight text-white leading-tight line-clamp-2" title={track.title}>{track.title}</h2>
+        {/* Bottom info + integrated Waveform ScrubBar */}
+        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/90 to-transparent px-5 pb-5 pt-28">
+          {isTop && playback && (
+            <div className="mb-3">
+              <ScrubBar
+                playback={playback}
+                peaks={item.waveformPeaks}
+                hasDropDetection={item.hasDropDetection}
+                onSeek={onSeek}
+              />
+            </div>
+          )}
+
+          <h2 className="text-2xl font-black tracking-tight text-white leading-tight line-clamp-2" title={track.title}>
+            {track.title}
+          </h2>
           <p className="mt-1 text-sm text-zinc-300 truncate">{track.artist || "Unknown artist"}</p>
+
           <div className="mt-3 flex flex-wrap items-center gap-1.5">
             {track.bpm ? (
-              <span className="rounded-md bg-white/10 px-2 py-0.5 text-[11px] font-mono font-semibold text-white">{track.bpm} BPM</span>
+              <span
+                className="inline-flex items-center gap-1 rounded-md bg-white/10 px-2 py-0.5 text-[11px] font-mono font-semibold text-white"
+                title={item.playlistAvgBpm ? `Crate median: ${item.playlistAvgBpm} BPM` : undefined}
+              >
+                {track.bpm} BPM
+                {bpmDelta && <span className="text-zinc-400">{bpmDelta}</span>}
+              </span>
             ) : null}
+
             {track.key && (
-              <span className="rounded-md bg-white/10 px-2 py-0.5 text-[11px] font-mono font-semibold text-white">{track.key}</span>
+              <span className="rounded-md bg-white/10 px-2 py-0.5 text-[11px] font-mono font-semibold text-white">
+                {track.key}
+              </span>
             )}
+
             {track.genres.map(genre => (
               <span
                 key={genre}
                 className={cn(
                   "rounded-full border px-2 py-0.5 text-[11px]",
-                  genre === item.matchedGenre ? "border-white/40 bg-white/20 text-white" : "border-white/10 bg-white/5 text-zinc-300"
+                  genre === item.matchedGenre
+                    ? "border-white/35 bg-white/15 text-white"
+                    : "border-white/10 bg-white/5 text-zinc-300"
                 )}
               >
                 {genre}

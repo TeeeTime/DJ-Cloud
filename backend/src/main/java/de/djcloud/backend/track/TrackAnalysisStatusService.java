@@ -90,4 +90,22 @@ class TrackAnalysisStatusService {
             return true;
         }).orElse(false);
     }
+
+    record WaveformSource(String waveformPeaks, Double dropStartRatio, String previewFileName, String fileName) {
+    }
+
+    @Transactional(readOnly = true)
+    Optional<WaveformSource> findWaveformSource(Long trackId) {
+        return trackRepository.findById(trackId).map(track -> new WaveformSource(
+                track.getWaveformPeaks(), track.getDropStartRatio(), track.getPreviewFileName(), track.getFileName()));
+    }
+
+    @Transactional
+    void saveWaveform(Long trackId, String waveformPeaks, double dropStartRatio) {
+        trackRepository.findById(trackId).ifPresent(track -> {
+            track.setWaveformPeaks(waveformPeaks);
+            track.setDropStartRatio(dropStartRatio);
+            trackRepository.save(track);
+        });
+    }
 }
