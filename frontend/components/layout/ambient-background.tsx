@@ -87,6 +87,31 @@ function getTrackPalette(trackId?: number, title?: string): string[] {
   return [...AMBIENT_PALETTES[index]];
 }
 
+// 128px matches Kawarp's internal Kawase blur resolution (BLUR_SIZE = 128) and shares the
+// cover cache with the bottom player.
+const AMBIENT_COVER_SIZE = 128;
+
+function toSquareCoverSource(img: HTMLImageElement): TexImageSource {
+  const { naturalWidth: width, naturalHeight: height } = img;
+  if (width === height) return img;
+
+  // Defense-in-depth center-crop (matching CSS object-cover) in case a non-square image slips
+  // through from an older browser cache or a format the backend's ImageIO could not decode.
+  const side = Math.min(width, height);
+  const target = Math.min(side, AMBIENT_COVER_SIZE);
+  const sx = Math.floor((width - side) / 2);
+  const sy = Math.floor((height - side) / 2);
+
+  const canvas = document.createElement("canvas");
+  canvas.width = target;
+  canvas.height = target;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return img;
+
+  ctx.drawImage(img, sx, sy, side, side, 0, 0, target, target);
+  return canvas;
+}
+
 function sizeCanvasToContainer(canvas: HTMLCanvasElement, container: HTMLElement) {
   const rect = container.getBoundingClientRect();
   const cssWidth = Math.max(1, rect.width);
@@ -183,9 +208,7 @@ function AmbientShaderLayer({
     audioReactiveRef.current = audioReactive;
   }, [audioReactive]);
 
-  // 128px matches Kawarp's internal Kawase blur resolution (BLUR_SIZE = 128) and shares the
-  // cover cache with the bottom player.
-  const coverSrc = useCover(track?.id, track?.coverVersion ?? 0, 128);
+  const coverSrc = useCover(track?.id, track?.coverVersion ?? 0, AMBIENT_COVER_SIZE);
 
   const clearTransitionStopTimer = useCallback(() => {
     if (transitionStopTimerRef.current !== null) {
@@ -477,7 +500,7 @@ function AmbientShaderLayer({
       if (cancelled || !kawarpRef.current || !img.naturalWidth || !img.naturalHeight) return;
       const isInitial = !hasLoadedOnceRef.current;
       lastAppliedSourceRef.current = sourceKey;
-      kawarpRef.current.loadImageElement(img);
+      kawarpRef.current.loadImageElement(toSquareCoverSource(img));
       notifySourceApplied(isInitial);
     };
     img.onerror = () => {

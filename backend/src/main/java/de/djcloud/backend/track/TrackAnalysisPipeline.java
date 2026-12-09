@@ -75,6 +75,8 @@ class TrackAnalysisPipeline {
                 return; // track was deleted mid-pipeline; nothing created yet to clean up
             }
             CoverArt coverArt = audioMetadataReader.readArtwork(original);
+            CoverArt croppedCover = coverArt == null ? null : CoverImages.cropToSquare(coverArt);
+            boolean coverCropped = croppedCover != coverArt;
             String sourceExtension = extensionOf(fileName.get());
             String targetExtension = audioRemuxer.targetExtension(sourceExtension);
             remuxOutput = trackStorageService.newTrackFile(targetExtension);
@@ -94,8 +96,8 @@ class TrackAnalysisPipeline {
             try {
                 audioMetadataWriter.write(remuxOutput, metadata.get().title(), null, 0, metadata.get().artistNames(),
                         metadata.get().genreNames());
-                if (coverArt != null) {
-                    audioMetadataWriter.writeArtwork(remuxOutput, coverArt.data(), coverArt.mimeType());
+                if (croppedCover != null) {
+                    audioMetadataWriter.writeArtwork(remuxOutput, croppedCover.data(), croppedCover.mimeType());
                 }
                 audioMetadataWriter.writeInternalId(remuxOutput, trackId);
             } catch (AudioMetadataException ex) {
@@ -104,7 +106,7 @@ class TrackAnalysisPipeline {
             }
 
             boolean remuxCommitted = statusService.completeRemux(trackId, remuxOutput.getName(), targetExtension,
-                    remuxOutput.length());
+                    remuxOutput.length(), coverCropped);
             if (!remuxCommitted) {
                 trackStorageService.delete(remuxOutput);
                 return; // track was deleted mid-pipeline

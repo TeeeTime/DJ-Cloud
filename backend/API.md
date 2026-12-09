@@ -413,14 +413,14 @@ included on every entry so every client can render the same track names, regardl
 `?token=...` in place of the `Authorization` header, since `<img>` tags can't set one either.
 
 Reads the embedded cover art straight out of the track's audio file (ID3 `APIC`/similar tag) and streams
-it back. There's no separate cover storage. There's no fallback image; a frontend should show its own
-placeholder on `404`.
+it back as a 1:1 square (non-square images are center-cropped). There's no separate cover storage.
+There's no fallback image; a frontend should show its own placeholder on `404`.
 
 Query params (both optional):
 
 | param  | notes                                                                                              |
 |--------|------------------------------------------------------------------------------------------------------|
-| `size` | one of `64`, `128`, `512`. Downscales the image to fit within `size`×`size` (aspect ratio kept), re-encoded as JPEG. Images already that small, or in a format the server can't decode, are returned as-is. Resized results are cached in server memory. `400` on any other value. |
+| `size` | one of `64`, `128`, `512`. Center-crops to a 1:1 square and downscales to fit within `size`×`size` (never upscaled), re-encoded as JPEG. Images already square and that small, or in a format the server can't decode, are returned as-is. Resized results are cached in server memory. `400` on any other value. |
 | `v`    | the track's `coverVersion` (see `GET /api/tracks`). Makes the response cacheable for good: `Cache-Control: private, max-age=31536000, immutable`. A changed cover gets a new version, so clients just request the new URL. |
 
 Without `v` the response is `Cache-Control: private, no-cache`, and without `size` the original bytes are
@@ -515,7 +515,8 @@ uploaded file untouched (it's never partially overwritten).
 **On every server startup, every track still `FAILED`** (not `READY`/`QUEUED`/`PROCESSING` ones) **is set
 back to `QUEUED` and put through this pipeline again**, in id order. A re-analysis — whether triggered this
 way or via `POST /api/tracks/{id}/reanalyze` — keeps title/artists/genres (re-embedded from the DB) and
-the cover (carried over from the current file). On upload and on the automatic startup retry, any existing
+the cover (carried over from the current file, center-cropped to a 1:1 square if it wasn't already,
+bumping `coverVersion` when cropped). On upload and on the automatic startup retry, any existing
 `bpm`/`key` (e.g. from the file's tags) is kept and detection only runs for whichever of the two is unset;
 `POST /api/tracks/{id}/reanalyze` instead always re-detects both and overwrites them (see there). A previously `READY` track that
 now fails a step becomes `FAILED`. Poll `GET /api/tracks/queue` for live progress, including which of the
@@ -596,8 +597,9 @@ back to `QUEUED`) does not actually re-enqueue the track for analysis.
 ## `PUT /api/tracks/{id}/cover`
 
 **Requires a JWT with role `EDITOR` or `ADMIN`.** Replaces the track's embedded cover art. There's no
-separate cover storage (see `GET /{id}/cover` above) — this writes the image straight into the
-original audio file's artwork tag, replacing whatever was embedded before.
+separate cover storage (see `GET /{id}/cover` above) — non-square uploads are center-cropped to a 1:1
+square first and then written straight into the original audio file's artwork tag, replacing whatever was
+embedded before.
 
 Request: `multipart/form-data` with a single part named `file` — a `.jpg`/`.jpeg` or `.png` image
 (checked by `Content-Type`; max 200MB, same global limit as track uploads).

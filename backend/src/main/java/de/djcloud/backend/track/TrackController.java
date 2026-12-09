@@ -162,9 +162,9 @@ public class TrackController {
 
     /**
      * Reads the embedded cover art directly out of the audio file's tag and streams it back — no
-     * separate cover image is ever stored. With {@code ?size=} the image is downscaled to fit (see
-     * {@link CoverThumbnails}, which also caches those results in memory); without it, the original
-     * bytes are re-read from the file on each request.
+     * separate cover image is ever stored. Non-square artwork is always center-cropped to a 1:1
+     * square; with {@code ?size=} the image is additionally downscaled to fit (see
+     * {@link CoverThumbnails}, which also caches those results in memory).
      *
      * <p>{@code ?v=} is the track's {@code coverVersion}; when present the response is marked as
      * immutable for browsers, since a changed cover always gets a new version and thus a new URL.
@@ -208,6 +208,8 @@ public class TrackController {
 
         if (size != null) {
             cover = coverThumbnails.resize(track.getId(), track.getCoverVersion(), size, cover);
+        } else {
+            cover = CoverImages.cropToSquare(cover);
         }
         return coverResponse(cover, cacheControl);
     }
@@ -283,8 +285,9 @@ public class TrackController {
     }
 
     /**
-     * Replaces the track's embedded cover art. There's no separate cover storage (see
-     * `GET /{id}/cover`) — this writes straight into the original audio file's artwork tag.
+     * Replaces the track's embedded cover art. Non-square images are center-cropped to a 1:1 square
+     * before being written straight into the original audio file's artwork tag (there's no separate
+     * cover storage — see {@code GET /{id}/cover}).
      */
     @PutMapping(value = "/{id}/cover", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public CoverVersionResponse updateCover(@PathVariable Long id, @RequestParam("file") MultipartFile file) {

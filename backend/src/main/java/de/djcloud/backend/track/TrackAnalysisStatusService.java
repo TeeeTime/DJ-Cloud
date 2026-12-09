@@ -81,11 +81,15 @@ class TrackAnalysisStatusService {
     /** Swaps a track's stored file over to the remux step's output. Returns false (a safe no-op
      * for the caller) if the track was deleted mid-pipeline. */
     @Transactional
-    boolean completeRemux(Long trackId, String newFileName, String newFileFormat, long newSizeBytes) {
+    boolean completeRemux(Long trackId, String newFileName, String newFileFormat, long newSizeBytes,
+            boolean bumpCoverVersion) {
         return trackRepository.findById(trackId).map(track -> {
             track.setFileName(newFileName);
             track.setFileFormat(newFileFormat);
             track.setSizeBytes(newSizeBytes);
+            if (bumpCoverVersion) {
+                track.setCoverVersion(Math.max(System.currentTimeMillis(), track.getCoverVersion() + 1));
+            }
             trackRepository.save(track);
             return true;
         }).orElse(false);

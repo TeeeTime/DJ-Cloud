@@ -171,7 +171,9 @@ public class TrackService {
 
     /**
      * Writes a new cover image straight into the track's audio file (there's no separate cover
-     * storage — see `GET /{id}/cover`), replacing whatever artwork was embedded before.
+     * storage — see {@code GET /{id}/cover}), replacing whatever artwork was embedded before.
+     * Non-square uploads are center-cropped to a 1:1 square first so every stored and served cover
+     * matches the square UI display.
      */
     @Transactional
     public long updateCover(Long id, MultipartFile file) {
@@ -203,13 +205,16 @@ public class TrackService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Uploaded cover image could not be read", ex);
         }
 
+        CoverArt cover = CoverImages.cropToSquare(new CoverArt(imageData, mimeType));
+
         try {
-            audioMetadataWriter.writeArtwork(audioFile, imageData, mimeType);
+            audioMetadataWriter.writeArtwork(audioFile, cover.data(), cover.mimeType());
         } catch (AudioMetadataException ex) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
                     "Could not update audio file metadata", ex);
         }
 
+        track.setSizeBytes(audioFile.length());
         return bumpCoverVersion(track);
     }
 

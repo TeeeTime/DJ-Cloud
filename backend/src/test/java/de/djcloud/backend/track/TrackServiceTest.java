@@ -7,10 +7,23 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.util.Optional;
 
+import javax.imageio.ImageIO;
+
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpStatus;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
 import de.djcloud.backend.artist.ArtistRepository;
@@ -22,9 +35,11 @@ import de.djcloud.backend.playlist.PlaylistTrackRepository;
 class TrackServiceTest {
 
     private final TrackRepository trackRepository = mock(TrackRepository.class);
+    private final TrackStorageService trackStorageService = mock(TrackStorageService.class);
+    private final AudioMetadataWriter audioMetadataWriter = mock(AudioMetadataWriter.class);
     private final TrackAnalysisQueue trackAnalysisQueue = mock(TrackAnalysisQueue.class);
     private final TrackService trackService = new TrackService(trackRepository, mock(ArtistRepository.class),
-            mock(GenreRepository.class), mock(TrackStorageService.class), mock(AudioMetadataWriter.class),
+            mock(GenreRepository.class), trackStorageService, audioMetadataWriter,
             mock(PlaylistTrackRepository.class), trackAnalysisQueue);
 
     @Test
@@ -51,5 +66,43 @@ class TrackServiceTest {
                         ex -> assertThat(ex.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
         verify(trackAnalysisQueue, never()).enqueue(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.anyBoolean());
+    }
+
+    @Test
+    void updateCover_cropsNonSquareUploadToSquareBeforeEmbedding(@TempDir File tempDir) throws IOException {
+        File audioFile = new File(tempDir, "track.mp3");
+        Files.write(audioFile.toPath(), new byte[] { 1, 2, 3, 4 });
+
+        Track track = new Track();
+        track.setId(7L);
+        track.setFileName("track.mp3");
+        track.setCoverVersion(0L);
+        when(trackRepository.findById(7L)).thenReturn(Optional.of(track));
+        when(trackStorageService.resolve("track.mp3")).thenReturn(audioFile);
+
+        BufferedImage wide = new BufferedImage(160, 80, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = wide.createGraphics();
+        g.setColor(Color.RED);
+        g.fillRect(0, 0, 160, 80);
+        g.setColor(Color.BLUE);
+        g.fillRect(40, 0, 80, 80);
+        g.dispose();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ImageIO.write(wide, "png", out);
+
+        MockMultipartFile upload = new MockMultipartFile("file", "cover.png", "image/png", out.toByteArray());
+        long newVersion = trackService.updateCover(7L, upload);
+
+        ArgumentCaptor<byte[]> bytesCaptor = ArgumentCaptor.forClass(byte[].class);
+        verify(audioMetadataWriter).writeArtwork(org.mockito.ArgumentMatchers.eq(audioFile), bytesCaptor.capture(),
+                org.mockito.ArgumentMatchers.eq("image/png"));
+        BufferedImage written = ImageIO.read(new ByteArrayInputStream(bytesCaptor.getValue()));
+        assertThat(written.getWidth()).isEqualTo(80);
+        assertThat(written.getHeight()).isEqualTo(80);
+        assertThat(new Color(written.getRGB(0, 0))).isEqualTo(Color.BLUE);
+        assertThat(newVersion).isGreaterThan(0L);
+        assertThat(track.getCoverVersion()).isEqualTo(newVersion);
+        assertThat(track.getSizeBytes()).isEqualTo(audioFile.length());
+        verify(trackRepository).save(track);
     }
 }
