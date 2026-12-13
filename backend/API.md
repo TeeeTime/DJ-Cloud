@@ -387,6 +387,39 @@ respond for it — but clients should only play `READY` tracks.) There is no fal
 
 ---
 
+## `GET /api/tracks/{id}/reactivity`
+
+**Requires a valid JWT** (any role) in the `Authorization` header — it's derived from the audio, so it
+isn't public like track metadata. (No media-token support: it's fetched by script, not by an `<audio>`
+or `<img>` element.)
+
+The track's pre-computed **ambient-mode bass reactivity**: a sustained bass level over time plus the
+detected kicks/bass hits, computed from the streaming preview by the analysis pipeline (step
+`REACTIVITY_ANALYSIS`). Tracks analysed before this existed get it from a backfill on server startup.
+
+Response `200`, `Content-Type: application/octet-stream`, `Cache-Control: no-cache, private` (it's
+replaced on every re-analysis). Binary, big-endian:
+
+| Bytes | Field |
+|---|---|
+| 4 | magic `DJBR` |
+| 1 | format version, currently `1` |
+| 1 | sustained values per second (currently `50`) |
+| 4 | `n`: number of sustained values (unsigned) |
+| 4 | `k`: number of kicks (unsigned) |
+| `n` | sustained bass level per frame, `0..255` (`255` = the track's loud bass sections, the scale spans 30 dB below that) |
+| `k` × 5 | per kick, ascending by time: 4-byte time in **ms** from track start, 1-byte strength `0..255` (relative to the track's typical kick) |
+
+Times refer to the preview served by `GET /{id}/audio`, so they line up with its `currentTime`.
+
+`401` without a valid `Authorization` header.
+
+`404` `"No reactivity data for this track"` if the track has none: not analysed yet, or this optional
+analysis failed (that never fails the track itself, which stays `READY`). Also `404` if the track
+doesn't exist.
+
+---
+
 ## `GET /api/tracks/queue`
 
 **Public.** Live snapshot of the analysis queue, for showing per-track progress in a frontend (poll this
@@ -400,9 +433,11 @@ Response `200`:
 }
 ```
 `queued` is every track waiting its turn, in the order they'll be processed. `processing` is `null`
-when the worker is idle; otherwise the track currently being analyzed and which of the five steps is
-running, in pipeline order: `VALIDATION`, `REMUX`, `PREVIEW_GENERATION`, `BPM_ANALYSIS`, or
-`KEY_ANALYSIS`. Tracks are always processed one at a time, in the order they were queued. `title` is
+when the worker is idle; otherwise the track currently being analyzed and which step is running, in
+pipeline order: `VALIDATION`, `REMUX`, `PREVIEW_GENERATION`, `BPM_ANALYSIS`, `KEY_ANALYSIS`, or
+`REACTIVITY_ANALYSIS`. A startup backfill of bass reactivity for older tracks also shows up here, running
+only `REACTIVITY_ANALYSIS` (see `GET /api/tracks/{id}/reactivity`). Tracks are always processed one at a
+time, in the order they were queued. `title` is
 included on every entry so every client can render the same track names, regardless of who uploaded them.
 
 ---
@@ -504,10 +539,12 @@ integrity (a full ffmpeg decode pass, not just a header check), then it's remuxe
 rebuilt from scratch, stripping anything a DJ tool may have embedded (hotcues, Traktor's "NITR" chunk,
 Serato marker frames, etc.), re-encoded losslessly to WAV if it wasn't already mp3/wav (preserving the
 source's native sample rate and bit depth), and re-validated before it replaces the uploaded file — then a
-streaming preview is generated from the cleaned file, then BPM is detected, then musical key is detected.
+streaming preview is generated from the cleaned file, then BPM is detected, then musical key is detected,
+then the ambient-mode bass reactivity is computed from the preview (see `GET /{id}/reactivity`).
 `status` moves to `PROCESSING` once its turn comes, then to `READY` (with real `bpm`/`key` values, and a
-preview now servable via `GET /{id}/audio`) if all five steps succeed, or `FAILED` if any one of them
-fails — nothing further happens to a `FAILED` track on its own; retry it with
+preview now servable via `GET /{id}/audio`) if all steps succeed, or `FAILED` if any one of them
+fails — except the bass reactivity step, which is optional: if it fails the track still becomes `READY`,
+just without reactivity data. Nothing further happens to a `FAILED` track on its own; retry it with
 `POST /api/tracks/{id}/reanalyze` below (or wait for the next server restart, which does this
 automatically for every `FAILED` track). A track that fails validation or remuxing keeps its original
 uploaded file untouched (it's never partially overwritten).
@@ -519,8 +556,8 @@ the cover (carried over from the current file). On upload and on the automatic s
 `bpm`/`key` (e.g. from the file's tags) is kept and detection only runs for whichever of the two is unset;
 `POST /api/tracks/{id}/reanalyze` instead always re-detects both and overwrites them (see there). A previously `READY` track that
 now fails a step becomes `FAILED`. Poll `GET /api/tracks/queue` for live progress, including which of the
-five steps (`VALIDATION`, `REMUX`, `PREVIEW_GENERATION`, `BPM_ANALYSIS`, `KEY_ANALYSIS`) is currently
-running.
+steps (`VALIDATION`, `REMUX`, `PREVIEW_GENERATION`, `BPM_ANALYSIS`, `KEY_ANALYSIS`,
+`REACTIVITY_ANALYSIS`) is currently running.
 
 Response `201`: the created track, same shape as `GET /api/tracks/{id}`.
 

@@ -63,6 +63,8 @@ app:
     tracks-dir: ${TRACKS_DIR:./data/tracks}
     # Where generated streaming previews are saved.
     previews-dir: ${PREVIEWS_DIR:./data/previews}
+    # Where pre-computed ambient-mode bass reactivity files are saved (see BassReactivity).
+    reactivity-dir: ${REACTIVITY_DIR:./data/reactivity}
   analysis:
     # Ceiling for each individual external-tool invocation (ffmpeg/aubio/keyfinder-cli) before it's
     # killed and the track is marked FAILED.

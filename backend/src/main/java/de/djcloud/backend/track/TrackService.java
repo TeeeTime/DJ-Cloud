@@ -274,6 +274,7 @@ public class TrackService {
         trackRepository.delete(track);
         trackStorageService.deleteByFileName(track.getFileName());
         trackStorageService.deletePreviewByFileName(track.getPreviewFileName());
+        trackStorageService.deleteReactivityByFileName(track.getReactivityFileName());
     }
 
     @Transactional(readOnly = true)

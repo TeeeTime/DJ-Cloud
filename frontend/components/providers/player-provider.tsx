@@ -278,7 +278,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       <audio
         ref={audioRef}
         src={audioSrc}
-        crossOrigin="anonymous"
         onEnded={() => setIsPlaying(false)}
         onError={handleAudioError}
         preload="metadata"

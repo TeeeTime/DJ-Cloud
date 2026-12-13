@@ -35,10 +35,14 @@ class TrackStorageService {
     @Value("${app.storage.previews-dir}")
     private String previewsDir;
 
+    @Value("${app.storage.reactivity-dir}")
+    private String reactivityDir;
+
     @PostConstruct
     void createStorageDirectory() throws IOException {
         Files.createDirectories(Path.of(tracksDir));
         Files.createDirectories(Path.of(previewsDir));
+        Files.createDirectories(Path.of(reactivityDir));
     }
 
     StoredFile save(MultipartFile file) {
@@ -111,6 +115,24 @@ class TrackStorageService {
     void deletePreviewByFileName(String previewFileName) {
         if (previewFileName != null) {
             delete(resolvePreview(previewFileName));
+        }
+    }
+
+    /** Allocates a fresh, not-yet-existing file path for a bass reactivity file. */
+    File newReactivityFile() {
+        return Path.of(reactivityDir, UUID.randomUUID() + ".bin").toFile();
+    }
+
+    File resolveReactivity(String reactivityFileName) {
+        return Path.of(reactivityDir, reactivityFileName).toFile();
+    }
+
+    void deleteReactivityByFileName(String reactivityFileName) {
+        if (reactivityFileName != null) {
+            File file = resolveReactivity(reactivityFileName);
+            if (file.exists()) {
+                delete(file);
+            }
         }
     }
 

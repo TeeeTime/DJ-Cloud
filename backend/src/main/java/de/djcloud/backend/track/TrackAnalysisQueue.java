@@ -48,6 +48,23 @@ public class TrackAnalysisQueue {
         executor.execute(() -> processOne(trackId, title, redetectBpmAndKey));
     }
 
+    /**
+     * Queues a reactivity-only backfill for an already-{@code READY} track (see {@link
+     * TrackAnalysisPipeline#runReactivityBackfill}). Shares the single worker and its strict order
+     * with full analyses.
+     */
+    public void enqueueReactivityBackfill(Long trackId, String title) {
+        waiting.addLast(new QueuedTrack(trackId, title));
+        executor.execute(() -> {
+            waiting.removeIf(t -> t.trackId().equals(trackId));
+            try {
+                pipeline.runReactivityBackfill(trackId, step -> current = new CurrentTask(trackId, title, step));
+            } finally {
+                current = null;
+            }
+        });
+    }
+
     private void processOne(Long trackId, String title, boolean redetectBpmAndKey) {
         waiting.removeIf(t -> t.trackId().equals(trackId));
         try {

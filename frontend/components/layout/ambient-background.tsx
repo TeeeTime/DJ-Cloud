@@ -4,7 +4,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Kawarp from "@kawarp/core";
 import { usePlayer } from "@/components/providers/player-provider";
 import { useCover } from "@/lib/cover-cache";
-import { BassReactiveTracker } from "@/lib/audio-reactive";
+import { MediaClock, sampleBass, type BassSample } from "@/lib/audio-reactive";
+import { useReactivity, type ReactivityResult } from "@/lib/reactivity-cache";
 import type { Track } from "@/lib/data";
 import { getAmbientDefault } from "@/lib/ambient-defaults";
 
@@ -24,7 +25,10 @@ const READY_TIMEOUT_MS = 4000;
 // and Retina displays with no visible improvement.
 const MAX_RENDER_WIDTH = 1280;
 
-const SCALE_LERP_ATTACK = 0.35;
+// The pre-computed pulse already ramps in smoothly just before each kick, so the scale follows it
+// almost directly on the way up (a slow attack would push the peak behind the beat again) and only
+// eases off on the way down.
+const SCALE_LERP_ATTACK = 0.6;
 const SCALE_LERP_RELEASE = 0.08;
 
 function lerp(min: number, max: number, t: number): number {
@@ -122,7 +126,8 @@ function AmbientShaderLayer({
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const kawarpRef = useRef<Kawarp | null>(null);
-  const bassTrackerRef = useRef<BassReactiveTracker | null>(null);
+  const mediaClockRef = useRef(new MediaClock());
+  const bassSampleRef = useRef<BassSample>({ pulse: 0, sustained: 0 });
 
   const [ready, setReady] = useState(false);
   const [webglFailed, setWebglFailed] = useState(false);
@@ -155,6 +160,13 @@ function AmbientShaderLayer({
     audioReactiveRef.current = audioReactive;
   }, [audioReactive]);
 
+  // Pre-computed bass reactivity for the current track; null (no data yet) simply means no pulsing.
+  const reactivity = useReactivity(track?.id, audioReactive);
+  const reactivityRef = useRef<ReactivityResult | undefined>(reactivity);
+  useEffect(() => {
+    reactivityRef.current = reactivity;
+  }, [reactivity]);
+
   // 128px matches Kawarp's internal Kawase blur resolution (BLUR_SIZE = 128) and shares the
   // cover cache with the bottom player.
   const coverSrc = useCover(track?.id, track?.coverVersion ?? 0, 128);
@@ -171,7 +183,7 @@ function AmbientShaderLayer({
       cancelAnimationFrame(audioRafRef.current);
       audioRafRef.current = null;
     }
-    bassTrackerRef.current?.reset();
+    mediaClockRef.current.reset();
     currentScaleRef.current = 1.0;
     if (kawarpRef.current) {
       kawarpRef.current.scale = 1.0;
@@ -189,9 +201,6 @@ function AmbientShaderLayer({
 
   const startAudioLoop = useCallback(() => {
     if (audioRafRef.current !== null) return;
-    if (!bassTrackerRef.current) {
-      bassTrackerRef.current = new BassReactiveTracker();
-    }
 
     const tick = (now: number) => {
       const kawarp = kawarpRef.current;
@@ -201,7 +210,15 @@ function AmbientShaderLayer({
       }
 
       const v = visualsRef.current;
-      const { pulse, sustained } = bassTrackerRef.current!.sample(audioRef.current, now);
+      const data = reactivityRef.current;
+      const audio = audioRef.current;
+      let pulse = 0;
+      let sustained = 0;
+      if (data && audio) {
+        const sample = sampleBass(data, mediaClockRef.current.read(audio, now), bassSampleRef.current);
+        pulse = sample.pulse;
+        sustained = sample.sustained;
+      }
 
       const speedMultiplier = 1 + pulse * v.audioSpeedBoost + sustained * 0.45;
       kawarp.animationSpeed = v.baseSpeed * speedMultiplier;

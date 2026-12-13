@@ -57,6 +57,9 @@ public class SecurityConfig {
                         // attach an Authorization header to an <audio>/<img> src, so JwtAuthFilter also
                         // accepts a short-lived media token as a ?token= query param here specifically.
                         .requestMatchers(HttpMethod.GET, "/api/tracks/*/audio", "/api/tracks/*/cover").authenticated()
+                        // Derived from the audio (bass levels and kick timings), so not public either.
+                        // Fetched with an Authorization header — no media token involved.
+                        .requestMatchers(HttpMethod.GET, "/api/tracks/*/reactivity").authenticated()
                         // Personalized (carries the caller's own sync-enabled flags), so — like
                         // GET /api/playlists below — this must be authenticated even though the
                         // broader genre-browsing endpoints (autocomplete, distribution, tracks,
