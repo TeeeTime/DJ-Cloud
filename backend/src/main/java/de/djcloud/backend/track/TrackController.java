@@ -3,6 +3,7 @@ package de.djcloud.backend.track;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -158,6 +159,28 @@ public class TrackController {
                 .header(HttpHeaders.ACCEPT_RANGES, "bytes")
                 .contentType(MediaType.parseMediaType("audio/mpeg"))
                 .body(region);
+    }
+
+    /**
+     * The track's pre-computed ambient-mode bass reactivity (see {@link BassReactivity} for the
+     * binary format). Requires authentication like {@code getAudio}, since it's derived from the
+     * audio; fetched with an {@code Authorization} header, so no media token is involved. 404 if the
+     * track has none (not analysed yet, or that optional analysis failed).
+     */
+    @GetMapping("/{id}/reactivity")
+    public ResponseEntity<byte[]> getReactivity(@PathVariable Long id) throws IOException {
+        Track track = trackService.findEntity(id);
+        File file = track.getReactivityFileName() == null ? null
+                : trackStorageService.resolveReactivity(track.getReactivityFileName());
+        if (file == null || !file.exists()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "No reactivity data for this track");
+        }
+
+        return ResponseEntity.ok()
+                // replaced (under a new file name) on every re-analysis; the frontend caches it in memory
+                .cacheControl(CacheControl.noCache().cachePrivate())
+                .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                .body(Files.readAllBytes(file.toPath()));
     }
 
     /**
