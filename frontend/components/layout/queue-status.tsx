@@ -12,9 +12,17 @@ const STEP_LABELS: Record<AnalysisStep, string> = {
   PREVIEW_GENERATION: "Generating preview",
   BPM_ANALYSIS: "Analyzing BPM",
   KEY_ANALYSIS: "Detecting key",
+  REACTIVITY_ANALYSIS: "Analyzing bass",
 };
 
-const STEP_ORDER: AnalysisStep[] = ["VALIDATION", "REMUX", "PREVIEW_GENERATION", "BPM_ANALYSIS", "KEY_ANALYSIS"];
+const STEP_ORDER: AnalysisStep[] = [
+  "VALIDATION",
+  "REMUX",
+  "PREVIEW_GENERATION",
+  "BPM_ANALYSIS",
+  "KEY_ANALYSIS",
+  "REACTIVITY_ANALYSIS",
+];
 
 export function QueueStatusWidget() {
   const [status, setStatus] = useState<QueueStatus | null>(null);

@@ -12,10 +12,12 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * Runs the five analysis steps for one track, in order: validate the upload's integrity, remux it
+ * Runs the analysis steps for one track, in order: validate the upload's integrity, remux it
  * (strip any DJ-software metadata/chunks, re-encoding to WAV for anything that isn't already
  * mp3/wav), generate a streaming preview, detect BPM, detect musical key (the last two only if the
- * track doesn't already have a value, so a re-analysis never overwrites them). The first step to fail
+ * track doesn't already have a value, so a re-analysis never overwrites them), then compute the
+ * ambient-mode bass reactivity from the preview. Reactivity is optional: its failure is logged and
+ * the track still becomes {@code READY}, without the data. Otherwise, the first step to fail
  * (or any unexpected exception) marks the track {@code FAILED} and skips the rest — this method
  * must never let an exception escape, since it runs directly on the single analysis worker thread
  * and an uncaught exception there would silently kill and respawn that thread.
@@ -35,6 +37,7 @@ class TrackAnalysisPipeline {
     private final AudioDecoder audioDecoder;
     private final BpmAnalyzer bpmAnalyzer;
     private final KeyAnalyzer keyAnalyzer;
+    private final BassReactivityAnalyzer bassReactivityAnalyzer;
 
     void run(Long trackId, Consumer<AnalysisStep> onStep) {
         run(trackId, false, onStep);
@@ -62,6 +65,7 @@ class TrackAnalysisPipeline {
         File remuxOutput = null;
         File previewFile = null;
         File decodedWav = null;
+        File reactivityFile = null;
         try {
             onStep.accept(AnalysisStep.VALIDATION);
             if (!audioIntegrityValidator.validate(original)) {
@@ -165,21 +169,83 @@ class TrackAnalysisPipeline {
                 }
             }
 
+            onStep.accept(AnalysisStep.REACTIVITY_ANALYSIS);
+            reactivityFile = analyzeReactivity(trackId, previewFile);
+            String reactivityFileName = reactivityFile == null ? null : reactivityFile.getName();
+
             Optional<TrackAnalysisStatusService.ReadyResult> ready = statusService.markReady(trackId,
-                    previewFile.getName(), bpm, key);
+                    previewFile.getName(), bpm, key, reactivityFileName);
             if (ready.isEmpty()) {
                 trackStorageService.deletePreviewByFileName(previewFile.getName());
-            } else if (ready.get().previousPreviewFileName() != null
-                    && !ready.get().previousPreviewFileName().equals(previewFile.getName())) {
-                // re-analysis of an already-analyzed track — the old preview is now unreferenced
-                trackStorageService.deletePreviewByFileName(ready.get().previousPreviewFileName());
+                trackStorageService.deleteReactivityByFileName(reactivityFileName);
+            } else {
+                // re-analysis of an already-analyzed track — the old files are now unreferenced
+                String previousPreview = ready.get().previousPreviewFileName();
+                if (previousPreview != null && !previousPreview.equals(previewFile.getName())) {
+                    trackStorageService.deletePreviewByFileName(previousPreview);
+                }
+                String previousReactivity = ready.get().previousReactivityFileName();
+                if (previousReactivity != null && !previousReactivity.equals(reactivityFileName)) {
+                    trackStorageService.deleteReactivityByFileName(previousReactivity);
+                }
             }
         } catch (Exception ex) {
             log.error("Unexpected error analyzing track {}", trackId, ex);
+            if (reactivityFile != null) {
+                trackStorageService.deleteReactivityByFileName(reactivityFile.getName());
+            }
             fail(trackId, previewFile, remuxOutput, "unexpected error");
         } finally {
             if (decodedWav != null) {
                 decodedWav.delete();
+            }
+        }
+    }
+
+    /**
+     * Computes the bass reactivity for a just-analysed track (and in the startup backfill for
+     * older ones, see {@link #runReactivityBackfill}). Never fails the track: returns null instead.
+     */
+    private File analyzeReactivity(Long trackId, File preview) {
+        File output = trackStorageService.newReactivityFile();
+        if (bassReactivityAnalyzer.analyze(preview, output)) {
+            return output;
+        }
+        log.warn("Bass reactivity analysis failed for track {}; it will have no ambient reactivity", trackId);
+        trackStorageService.deleteReactivityByFileName(output.getName());
+        return null;
+    }
+
+    /**
+     * Startup backfill for a {@code READY} track analysed before bass reactivity existed: runs only
+     * the reactivity step on its existing preview (no remux, preview, BPM or key), and leaves the
+     * track's status alone. A no-op if the track no longer needs it. Like {@link #run}, never lets
+     * an exception escape.
+     */
+    void runReactivityBackfill(Long trackId, Consumer<AnalysisStep> onStep) {
+        File reactivityFile = null;
+        try {
+            Optional<String> previewFileName = statusService.findPreviewNeedingReactivity(trackId);
+            if (previewFileName.isEmpty() || previewFileName.get() == null) {
+                return;
+            }
+            File preview = trackStorageService.resolvePreview(previewFileName.get());
+            if (!preview.exists()) {
+                log.warn("Track {} has no preview on disk; skipping bass reactivity backfill", trackId);
+                return;
+            }
+
+            onStep.accept(AnalysisStep.REACTIVITY_ANALYSIS);
+            reactivityFile = analyzeReactivity(trackId, preview);
+            if (reactivityFile != null
+                    && !statusService.attachReactivity(trackId, previewFileName.get(), reactivityFile.getName())) {
+                // re-analysed or deleted meanwhile: this result belongs to nothing any more
+                trackStorageService.deleteReactivityByFileName(reactivityFile.getName());
+            }
+        } catch (Exception ex) {
+            log.error("Unexpected error backfilling bass reactivity for track {}", trackId, ex);
+            if (reactivityFile != null) {
+                trackStorageService.deleteReactivityByFileName(reactivityFile.getName());
             }
         }
     }
