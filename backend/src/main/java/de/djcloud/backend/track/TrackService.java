@@ -15,6 +15,8 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -266,6 +268,39 @@ public class TrackService {
         // An explicit re-analysis always detects BPM and key again (overwriting values from tags,
         // earlier analyses or manual edits); upload and startup retries keep existing ones.
         trackAnalysisQueue.enqueue(track.getId(), track.getTitle(), true);
+    }
+
+    /**
+     * Puts every track in the library back through the full analysis pipeline (with BPM/key
+     * re-detection), skipping tracks already queued or actively running a full analysis.
+     */
+    @Transactional
+    public int reanalyzeAll() {
+        Set<Long> pendingIds = trackAnalysisQueue.pendingFullAnalysisTrackIds();
+        List<Track> tracks = trackRepository.findAllByOrderById().stream()
+                .filter(track -> !pendingIds.contains(track.getId()))
+                .toList();
+        if (tracks.isEmpty()) {
+            return 0;
+        }
+
+        tracks.forEach(track -> track.setStatus(TrackStatus.QUEUED));
+        trackRepository.saveAll(tracks);
+
+        Runnable enqueueAll = () -> tracks.forEach(
+                track -> trackAnalysisQueue.enqueue(track.getId(), track.getTitle(), true));
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    enqueueAll.run();
+                }
+            });
+        } else {
+            enqueueAll.run();
+        }
+
+        return tracks.size();
     }
 
     @Transactional

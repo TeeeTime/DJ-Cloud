@@ -28,7 +28,7 @@ Three roles exist:
 |----------|--------------------------------------------------------------------------|
 | `USER`   | everything public, plus the account-management endpoints (`/me`, `/logout`, `/change-password`), plus viewing and subscribing/unsubscribing to any playlist |
 | `EDITOR` | everything `USER` can, plus create/edit/delete tracks and artists, plus creating playlists and adding/removing tracks on any playlist they're allowed to edit (see `GET /api/playlists/{id}` below) |
-| `ADMIN`  | everything `EDITOR` can, plus generate registration codes                 |
+| `ADMIN`  | everything `EDITOR` can, plus generate registration codes and reanalyze all tracks |
 
 Every playlist is viewable and subscribable by any authenticated user, regardless of its
 public/private flag — the flag no longer gates *visibility*, only whether a non-owner `EDITOR`/`ADMIN`
@@ -678,6 +678,24 @@ Response: `204 No Content`, or `404` if the track doesn't exist.
 
 ---
 
+## `POST /api/tracks/reanalyze`
+
+**Requires a JWT with role `ADMIN`.** Queues every track in the library (in id order) through the
+full analysis pipeline — same pipeline and BPM/key re-detection & overwriting behavior as
+`POST /api/tracks/{id}/reanalyze` above. Tracks already queued or actively running a full analysis
+are skipped so duplicate jobs are not enqueued.
+
+Response `200`:
+```json
+{ "queuedCount": 42 }
+```
+
+Errors:
+- `401` if not authenticated.
+- `403` if the caller is authenticated but not an `ADMIN`.
+
+---
+
 ## `POST /api/tracks/{id}/reanalyze`
 
 **Requires a JWT with role `EDITOR` or `ADMIN`.** Puts one track back through the full analysis pipeline
@@ -692,6 +710,24 @@ value for it (and only becomes `FAILED` if it had none). The re-detect request i
 server restarts before the track is processed, the startup retry re-queues it without re-detection.
 
 Response: `204 No Content`, or `404` if the track doesn't exist.
+
+---
+
+## `POST /api/tracks/reanalyze`
+
+**Requires a JWT with role `ADMIN`.** Queues every track in the library (in id order) through the
+full analysis pipeline — same pipeline and BPM/key re-detection & overwriting behavior as
+`POST /api/tracks/{id}/reanalyze` above. Tracks already queued or actively running a full analysis
+are skipped so duplicate jobs are not enqueued.
+
+Response `200`:
+```json
+{ "queuedCount": 42 }
+```
+
+Errors:
+- `401` if not authenticated.
+- `403` if the caller is authenticated but not an `ADMIN`.
 
 ---
 

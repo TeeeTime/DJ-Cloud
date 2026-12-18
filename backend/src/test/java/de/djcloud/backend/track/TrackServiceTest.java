@@ -2,6 +2,8 @@ package de.djcloud.backend.track;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -15,7 +17,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import javax.imageio.ImageIO;
 
@@ -66,6 +70,85 @@ class TrackServiceTest {
                         ex -> assertThat(ex.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
         verify(trackAnalysisQueue, never()).enqueue(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.anyBoolean());
+    }
+
+    @Test
+    void reanalyzeAll_requeuesEveryNonPendingTrackInIdOrderWithRedetection() {
+        Track first = new Track();
+        first.setId(1L);
+        first.setTitle("First");
+        first.setStatus(TrackStatus.READY);
+
+        Track second = new Track();
+        second.setId(2L);
+        second.setTitle("Second");
+        second.setStatus(TrackStatus.FAILED);
+
+        Track third = new Track();
+        third.setId(3L);
+        third.setTitle("Third");
+        third.setStatus(TrackStatus.PROCESSING);
+
+        when(trackAnalysisQueue.pendingFullAnalysisTrackIds()).thenReturn(Set.of());
+        when(trackRepository.findAllByOrderById()).thenReturn(List.of(first, second, third));
+
+        int queued = trackService.reanalyzeAll();
+
+        assertThat(queued).isEqualTo(3);
+        assertThat(first.getStatus()).isEqualTo(TrackStatus.QUEUED);
+        assertThat(second.getStatus()).isEqualTo(TrackStatus.QUEUED);
+        assertThat(third.getStatus()).isEqualTo(TrackStatus.QUEUED);
+        verify(trackRepository).saveAll(List.of(first, second, third));
+
+        var order = inOrder(trackAnalysisQueue);
+        order.verify(trackAnalysisQueue).enqueue(1L, "First", true);
+        order.verify(trackAnalysisQueue).enqueue(2L, "Second", true);
+        order.verify(trackAnalysisQueue).enqueue(3L, "Third", true);
+    }
+
+    @Test
+    void reanalyzeAll_skipsTracksAlreadyPendingInQueue() {
+        Track alreadyRunning = new Track();
+        alreadyRunning.setId(1L);
+        alreadyRunning.setTitle("Running");
+        alreadyRunning.setStatus(TrackStatus.PROCESSING);
+
+        Track alreadyQueued = new Track();
+        alreadyQueued.setId(2L);
+        alreadyQueued.setTitle("Waiting");
+        alreadyQueued.setStatus(TrackStatus.QUEUED);
+
+        Track ready = new Track();
+        ready.setId(3L);
+        ready.setTitle("Ready");
+        ready.setStatus(TrackStatus.READY);
+
+        when(trackAnalysisQueue.pendingFullAnalysisTrackIds()).thenReturn(Set.of(1L, 2L));
+        when(trackRepository.findAllByOrderById()).thenReturn(List.of(alreadyRunning, alreadyQueued, ready));
+
+        int queued = trackService.reanalyzeAll();
+
+        assertThat(queued).isEqualTo(1);
+        assertThat(alreadyRunning.getStatus()).isEqualTo(TrackStatus.PROCESSING);
+        assertThat(alreadyQueued.getStatus()).isEqualTo(TrackStatus.QUEUED);
+        assertThat(ready.getStatus()).isEqualTo(TrackStatus.QUEUED);
+        verify(trackRepository).saveAll(List.of(ready));
+        verify(trackAnalysisQueue).enqueue(3L, "Ready", true);
+        verify(trackAnalysisQueue, never()).enqueue(1L, "Running", true);
+        verify(trackAnalysisQueue, never()).enqueue(2L, "Waiting", true);
+    }
+
+    @Test
+    void reanalyzeAll_emptyLibrary_returnsZeroWithoutSavingOrEnqueuing() {
+        when(trackAnalysisQueue.pendingFullAnalysisTrackIds()).thenReturn(Set.of());
+        when(trackRepository.findAllByOrderById()).thenReturn(List.of());
+
+        int queued = trackService.reanalyzeAll();
+
+        assertThat(queued).isZero();
+        verify(trackRepository, never()).saveAll(anyList());
+        verify(trackAnalysisQueue, never()).enqueue(org.mockito.ArgumentMatchers.anyLong(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyBoolean());
     }
 
     @Test
