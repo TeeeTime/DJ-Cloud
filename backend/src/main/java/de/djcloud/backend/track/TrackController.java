@@ -101,6 +101,15 @@ public class TrackController {
     }
 
     /**
+     * Puts every track in the library back through the full analysis pipeline (with BPM and key
+     * re-detection), skipping any track already queued or actively running a full analysis.
+     */
+    @PostMapping("/reanalyze")
+    public ReanalyzeAllResponse reanalyzeAllTracks() {
+        return new ReanalyzeAllResponse(trackService.reanalyzeAll());
+    }
+
+    /**
      * Puts one track back through the full analysis pipeline — the manual way to retry a
      * {@code FAILED} track (or recover one stuck {@code PROCESSING}/{@code QUEUED} from before a
      * crash) without restarting the whole server, which only re-queues {@code FAILED} tracks on

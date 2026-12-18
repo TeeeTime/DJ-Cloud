@@ -68,6 +68,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/genres").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/tracks/**", "/api/artists/**", "/api/genres/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/registration-codes").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.POST, "/api/tracks/reanalyze").hasRole("ADMIN")
                         // Syncing is open to any authenticated role, so these more specific
                         // matchers must be evaluated before the coarser EDITOR/ADMIN-only ones below.
                         .requestMatchers(HttpMethod.POST, "/api/genres/*/sync").authenticated()

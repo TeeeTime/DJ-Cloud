@@ -1,6 +1,8 @@
 package de.djcloud.backend.track;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedDeque;
 
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -22,6 +24,7 @@ public class TrackAnalysisQueue {
     private final TrackAnalysisPipeline pipeline;
     private final ConcurrentLinkedDeque<QueuedTrack> waiting = new ConcurrentLinkedDeque<>();
     private volatile CurrentTask current;
+    private volatile ActiveJob activeJob;
 
     public TrackAnalysisQueue(@Qualifier("trackAnalysisExecutor") ThreadPoolTaskExecutor executor,
             TrackAnalysisPipeline pipeline) {
@@ -44,8 +47,9 @@ public class TrackAnalysisQueue {
      *                          processed, the startup runner re-queues it without the flag.
      */
     public void enqueue(Long trackId, String title, boolean redetectBpmAndKey) {
-        waiting.addLast(new QueuedTrack(trackId, title));
-        executor.execute(() -> processOne(trackId, title, redetectBpmAndKey));
+        QueuedTrack entry = new QueuedTrack(trackId, title, true);
+        waiting.addLast(entry);
+        executor.execute(() -> processOne(entry, redetectBpmAndKey));
     }
 
     /**
@@ -54,24 +58,44 @@ public class TrackAnalysisQueue {
      * with full analyses.
      */
     public void enqueueReactivityBackfill(Long trackId, String title) {
-        waiting.addLast(new QueuedTrack(trackId, title));
+        QueuedTrack entry = new QueuedTrack(trackId, title, false);
+        waiting.addLast(entry);
         executor.execute(() -> {
-            waiting.removeIf(t -> t.trackId().equals(trackId));
+            activeJob = new ActiveJob(trackId, false);
+            waiting.removeFirstOccurrence(entry);
             try {
                 pipeline.runReactivityBackfill(trackId, step -> current = new CurrentTask(trackId, title, step));
             } finally {
                 current = null;
+                activeJob = null;
             }
         });
     }
 
-    private void processOne(Long trackId, String title, boolean redetectBpmAndKey) {
-        waiting.removeIf(t -> t.trackId().equals(trackId));
+    private void processOne(QueuedTrack entry, boolean redetectBpmAndKey) {
+        activeJob = new ActiveJob(entry.trackId(), true);
+        waiting.removeFirstOccurrence(entry);
         try {
-            pipeline.run(trackId, redetectBpmAndKey, step -> current = new CurrentTask(trackId, title, step));
+            pipeline.run(entry.trackId(), redetectBpmAndKey,
+                    step -> current = new CurrentTask(entry.trackId(), entry.title(), step));
         } finally {
             current = null;
+            activeJob = null;
         }
+    }
+
+    public Set<Long> pendingFullAnalysisTrackIds() {
+        Set<Long> ids = new HashSet<>();
+        ActiveJob active = activeJob;
+        if (active != null && active.fullAnalysis()) {
+            ids.add(active.trackId());
+        }
+        for (QueuedTrack queued : waiting) {
+            if (queued.fullAnalysis()) {
+                ids.add(queued.trackId());
+            }
+        }
+        return ids;
     }
 
     public TrackAnalysisQueueResponse snapshot() {
@@ -84,7 +108,10 @@ public class TrackAnalysisQueue {
         return new TrackAnalysisQueueResponse(queued, processing);
     }
 
-    private record QueuedTrack(Long trackId, String title) {
+    private record QueuedTrack(Long trackId, String title, boolean fullAnalysis) {
+    }
+
+    private record ActiveJob(Long trackId, boolean fullAnalysis) {
     }
 
     private record CurrentTask(Long trackId, String title, AnalysisStep step) {
