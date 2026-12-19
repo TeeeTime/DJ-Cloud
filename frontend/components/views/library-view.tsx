@@ -20,7 +20,6 @@ import { GenreLinks } from "./genre-links";
 import { AddToPlaylistMenu } from "./add-to-playlist-menu";
 import { UploadDialog } from "./upload-dialog";
 import { TrackFilterMenu } from "./track-filter-menu";
-import { ReanalyzeAllDialog } from "./reanalyze-all-dialog";
 
 export function LibraryView() {
   const {
@@ -39,14 +38,12 @@ export function LibraryView() {
     sortConfig,
     searchQuery,
     setSearchQuery,
+    patchTrack,
   } = usePlayer();
   const { user, token } = useAuth();
 
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
   const canUpload = user?.role === 'EDITOR' || user?.role === 'ADMIN';
-  const isAdmin = user?.role === 'ADMIN';
-
-  const [reanalyzeAllDialogOpen, setReanalyzeAllDialogOpen] = useState(false);
 
   const [trackToEdit, setTrackToEdit] = useState<Track | null>(null);
   const [editDialogOpen, setEditDialogOpen] = useState(false);
@@ -79,6 +76,9 @@ export function LibraryView() {
     setReanalyzeError(null);
     try {
       await tracksApi.reanalyze(track.id, token);
+      // The backend just set it to QUEUED — mirror that locally so the row turns unplayable and the
+      // active-tracks poll starts watching it, flipping it back to playable once it's READY again.
+      patchTrack(track.id, { status: 'QUEUED' });
     } catch (err) {
       setReanalyzeError(err instanceof ApiError ? err.message : "Reanalysis failed. Please try again.");
     } finally {
@@ -209,19 +209,7 @@ export function LibraryView() {
                     <div className="flex items-center">Length {renderSortIcon('durationSeconds')}</div>
                   </TableHead>
                   <TableHead className="hidden md:table-cell md:w-[7%] text-xs font-semibold uppercase tracking-wider text-zinc-500 h-11">Status</TableHead>
-                  <TableHead className="w-12 md:w-[7%] text-right pr-2 md:pr-4 text-xs font-semibold uppercase tracking-wider text-zinc-500 h-11">
-                    {isAdmin && (
-                      <button
-                        type="button"
-                        onClick={() => setReanalyzeAllDialogOpen(true)}
-                        title="Reanalyze all tracks"
-                        aria-label="Reanalyze all tracks"
-                        className="inline-flex items-center justify-center h-8 w-8 text-zinc-500 hover:text-white hover:bg-zinc-800/50 rounded-md transition-colors outline-none cursor-pointer"
-                      >
-                        <RefreshCw className="w-4 h-4" />
-                      </button>
-                    )}
-                  </TableHead>
+                  <TableHead className="w-12 md:w-[7%] text-right text-xs font-semibold uppercase tracking-wider text-zinc-500 h-11"></TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -420,12 +408,6 @@ export function LibraryView() {
         onOpenChange={setDeleteDialogOpen} 
       />
 
-      {isAdmin && (
-        <ReanalyzeAllDialog
-          open={reanalyzeAllDialogOpen}
-          onOpenChange={setReanalyzeAllDialogOpen}
-        />
-      )}
     </main>
   );
 }

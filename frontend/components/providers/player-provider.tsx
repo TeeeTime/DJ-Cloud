@@ -38,6 +38,8 @@ interface PlayerContextType {
   hasMoreTracks: boolean;
   loadMoreTracks: () => void;
   refreshTracks: () => Promise<void>;
+  // Patches one track in the library list in place (see usePagedTracks' patchTrack).
+  patchTrack: (id: number, patch: Partial<Track>) => void;
   // Bumped by every refreshTracks() call, so views with their own track lists (genre, playlist,
   // overview) can refetch after an upload/edit/delete made anywhere in the app.
   tracksVersion: number;
@@ -153,6 +155,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     hasMore: hasMoreTracks,
     loadMore: loadMoreTracks,
     reset: resetTracks,
+    patchTrack,
   } = usePagedTracks({
     query: debouncedSearchQuery,
     sortConfig,
@@ -256,6 +259,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       hasMoreTracks,
       loadMoreTracks,
       refreshTracks,
+      patchTrack,
       tracksVersion,
       themeIndex,
       setThemeIndex,
