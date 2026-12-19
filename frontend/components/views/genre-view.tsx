@@ -32,7 +32,7 @@ interface GenreViewProps {
 
 export function GenreView({ genreName }: GenreViewProps) {
   const { user, token } = useAuth();
-  const { currentTrack, setCurrentTrack, isPlaying, setIsPlaying, setActiveTrackOrder, tracksVersion } = usePlayer();
+  const { currentTrack, setCurrentTrack, isPlaying, setIsPlaying, setActiveTrackOrder, tracksVersion, patchTrack: patchLibraryTrack } = usePlayer();
   const { genreSyncs, refreshGenreSyncs } = useGenres();
   const canUpload = user?.role === 'EDITOR' || user?.role === 'ADMIN';
   const isSyncEnabled = genreSyncs.find(g => g.name === genreName)?.syncEnabled ?? false;
@@ -55,6 +55,7 @@ export function GenreView({ genreName }: GenreViewProps) {
     hasMore: hasMoreTracks,
     loadMore: loadMoreTracks,
     reset: resetTracks,
+    patchTrack,
   } = usePagedTracks({
     query: debouncedSearchQuery,
     sortConfig,
@@ -134,6 +135,10 @@ export function GenreView({ genreName }: GenreViewProps) {
     setReanalyzeError(null);
     try {
       await tracksApi.reanalyze(track.id, token);
+      // The backend just set it to QUEUED — mirror that locally (here and in the library list) so
+      // the row turns unplayable and the active-tracks poll flips it back once it's READY again.
+      patchTrack(track.id, { status: 'QUEUED' });
+      patchLibraryTrack(track.id, { status: 'QUEUED' });
     } catch (err) {
       setReanalyzeError(err instanceof ApiError ? err.message : "Reanalysis failed. Please try again.");
     } finally {

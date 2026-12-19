@@ -38,6 +38,7 @@ export function LibraryView() {
     sortConfig,
     searchQuery,
     setSearchQuery,
+    patchTrack,
   } = usePlayer();
   const { user, token } = useAuth();
 
@@ -75,6 +76,9 @@ export function LibraryView() {
     setReanalyzeError(null);
     try {
       await tracksApi.reanalyze(track.id, token);
+      // The backend just set it to QUEUED — mirror that locally so the row turns unplayable and the
+      // active-tracks poll starts watching it, flipping it back to playable once it's READY again.
+      patchTrack(track.id, { status: 'QUEUED' });
     } catch (err) {
       setReanalyzeError(err instanceof ApiError ? err.message : "Reanalysis failed. Please try again.");
     } finally {

@@ -267,7 +267,9 @@ public class TrackService {
         trackRepository.save(track);
         // An explicit re-analysis always detects BPM and key again (overwriting values from tags,
         // earlier analyses or manual edits); upload and startup retries keep existing ones.
-        trackAnalysisQueue.enqueue(track.getId(), track.getTitle(), true);
+        Long trackId = track.getId();
+        String title = track.getTitle();
+        runAfterCommit(() -> trackAnalysisQueue.enqueue(trackId, title, true));
     }
 
     /**
@@ -287,20 +289,29 @@ public class TrackService {
         tracks.forEach(track -> track.setStatus(TrackStatus.QUEUED));
         trackRepository.saveAll(tracks);
 
-        Runnable enqueueAll = () -> tracks.forEach(
-                track -> trackAnalysisQueue.enqueue(track.getId(), track.getTitle(), true));
+        runAfterCommit(() -> tracks.forEach(
+                track -> trackAnalysisQueue.enqueue(track.getId(), track.getTitle(), true)));
+
+        return tracks.size();
+    }
+
+    /**
+     * Runs {@code action} once the current transaction commits (immediately if there is none). Used
+     * to enqueue analysis jobs only after the {@code QUEUED} status is committed: enqueued earlier,
+     * a fast pipeline run could set the track {@code READY} before this transaction commits, and the
+     * commit would then overwrite it back to {@code QUEUED}, leaving it stuck there.
+     */
+    private static void runAfterCommit(Runnable action) {
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
-                    enqueueAll.run();
+                    action.run();
                 }
             });
         } else {
-            enqueueAll.run();
+            action.run();
         }
-
-        return tracks.size();
     }
 
     @Transactional
