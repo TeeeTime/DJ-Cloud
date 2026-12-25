@@ -28,7 +28,7 @@ Three roles exist:
 |----------|--------------------------------------------------------------------------|
 | `USER`   | everything public, plus the account-management endpoints (`/me`, `/logout`, `/change-password`), plus viewing and subscribing/unsubscribing to any playlist |
 | `EDITOR` | everything `USER` can, plus create/edit/delete tracks and artists, plus creating playlists and adding/removing tracks on any playlist they're allowed to edit (see `GET /api/playlists/{id}` below) |
-| `ADMIN`  | everything `EDITOR` can, plus generate registration codes                 |
+| `ADMIN`  | everything `EDITOR` can, plus generate registration codes and reanalyze all tracks |
 
 Every playlist is viewable and subscribable by any authenticated user, regardless of its
 public/private flag — the flag no longer gates *visibility*, only whether a non-owner `EDITOR`/`ADMIN`
@@ -387,6 +387,39 @@ respond for it — but clients should only play `READY` tracks.) There is no fal
 
 ---
 
+## `GET /api/tracks/{id}/reactivity`
+
+**Requires a valid JWT** (any role) in the `Authorization` header — it's derived from the audio, so it
+isn't public like track metadata. (No media-token support: it's fetched by script, not by an `<audio>`
+or `<img>` element.)
+
+The track's pre-computed **ambient-mode bass reactivity**: a sustained bass level over time plus the
+detected kicks/bass hits, computed from the streaming preview by the analysis pipeline (step
+`REACTIVITY_ANALYSIS`). Tracks analysed before this existed get it from a backfill on server startup.
+
+Response `200`, `Content-Type: application/octet-stream`, `Cache-Control: no-cache, private` (it's
+replaced on every re-analysis). Binary, big-endian:
+
+| Bytes | Field |
+|---|---|
+| 4 | magic `DJBR` |
+| 1 | format version, currently `1` |
+| 1 | sustained values per second (currently `50`) |
+| 4 | `n`: number of sustained values (unsigned) |
+| 4 | `k`: number of kicks (unsigned) |
+| `n` | sustained bass level per frame, `0..255` (`255` = the track's loud bass sections, the scale spans 30 dB below that) |
+| `k` × 5 | per kick, ascending by time: 4-byte time in **ms** from track start, 1-byte strength `0..255` (relative to the track's typical kick) |
+
+Times refer to the preview served by `GET /{id}/audio`, so they line up with its `currentTime`.
+
+`401` without a valid `Authorization` header.
+
+`404` `"No reactivity data for this track"` if the track has none: not analysed yet, or this optional
+analysis failed (that never fails the track itself, which stays `READY`). Also `404` if the track
+doesn't exist.
+
+---
+
 ## `GET /api/tracks/queue`
 
 **Public.** Live snapshot of the analysis queue, for showing per-track progress in a frontend (poll this
@@ -400,9 +433,11 @@ Response `200`:
 }
 ```
 `queued` is every track waiting its turn, in the order they'll be processed. `processing` is `null`
-when the worker is idle; otherwise the track currently being analyzed and which of the five steps is
-running, in pipeline order: `VALIDATION`, `REMUX`, `PREVIEW_GENERATION`, `BPM_ANALYSIS`, or
-`KEY_ANALYSIS`. Tracks are always processed one at a time, in the order they were queued. `title` is
+when the worker is idle; otherwise the track currently being analyzed and which step is running, in
+pipeline order: `VALIDATION`, `REMUX`, `PREVIEW_GENERATION`, `BPM_ANALYSIS`, `KEY_ANALYSIS`, or
+`REACTIVITY_ANALYSIS`. A startup backfill of bass reactivity for older tracks also shows up here, running
+only `REACTIVITY_ANALYSIS` (see `GET /api/tracks/{id}/reactivity`). Tracks are always processed one at a
+time, in the order they were queued. `title` is
 included on every entry so every client can render the same track names, regardless of who uploaded them.
 
 ---
@@ -413,14 +448,14 @@ included on every entry so every client can render the same track names, regardl
 `?token=...` in place of the `Authorization` header, since `<img>` tags can't set one either.
 
 Reads the embedded cover art straight out of the track's audio file (ID3 `APIC`/similar tag) and streams
-it back. There's no separate cover storage. There's no fallback image; a frontend should show its own
-placeholder on `404`.
+it back as a 1:1 square (non-square images are center-cropped). There's no separate cover storage.
+There's no fallback image; a frontend should show its own placeholder on `404`.
 
 Query params (both optional):
 
 | param  | notes                                                                                              |
 |--------|------------------------------------------------------------------------------------------------------|
-| `size` | one of `64`, `128`, `512`. Downscales the image to fit within `size`×`size` (aspect ratio kept), re-encoded as JPEG. Images already that small, or in a format the server can't decode, are returned as-is. Resized results are cached in server memory. `400` on any other value. |
+| `size` | one of `64`, `128`, `512`. Center-crops to a 1:1 square and downscales to fit within `size`×`size` (never upscaled), re-encoded as JPEG. Images already square and that small, or in a format the server can't decode, are returned as-is. Resized results are cached in server memory. `400` on any other value. |
 | `v`    | the track's `coverVersion` (see `GET /api/tracks`). Makes the response cacheable for good: `Cache-Control: private, max-age=31536000, immutable`. A changed cover gets a new version, so clients just request the new URL. |
 
 Without `v` the response is `Cache-Control: private, no-cache`, and without `size` the original bytes are
@@ -504,22 +539,26 @@ integrity (a full ffmpeg decode pass, not just a header check), then it's remuxe
 rebuilt from scratch, stripping anything a DJ tool may have embedded (hotcues, Traktor's "NITR" chunk,
 Serato marker frames, etc.), re-encoded losslessly to WAV if it wasn't already mp3/wav (preserving the
 source's native sample rate and bit depth), and re-validated before it replaces the uploaded file — then a
-streaming preview is generated from the cleaned file, then BPM is detected, then musical key is detected.
+streaming preview is generated from the cleaned file, then BPM is detected, then musical key is detected,
+then the ambient-mode bass reactivity is computed from the preview (see `GET /{id}/reactivity`).
 `status` moves to `PROCESSING` once its turn comes, then to `READY` (with real `bpm`/`key` values, and a
-preview now servable via `GET /{id}/audio`) if all five steps succeed, or `FAILED` if any one of them
-fails — nothing further happens to a `FAILED` track on its own; retry it with
+preview now servable via `GET /{id}/audio`) if all steps succeed, or `FAILED` if any one of them
+fails — except the bass reactivity step, which is optional: if it fails the track still becomes `READY`,
+just without reactivity data. Nothing further happens to a `FAILED` track on its own; retry it with
 `POST /api/tracks/{id}/reanalyze` below (or wait for the next server restart, which does this
 automatically for every `FAILED` track). A track that fails validation or remuxing keeps its original
 uploaded file untouched (it's never partially overwritten).
 
 **On every server startup, every track still `FAILED`** (not `READY`/`QUEUED`/`PROCESSING` ones) **is set
 back to `QUEUED` and put through this pipeline again**, in id order. A re-analysis — whether triggered this
-way or via `POST /api/tracks/{id}/reanalyze` — keeps everything user-editable: title/artists/genres are
-re-embedded from the DB, the cover is carried over from the current file, and any existing `bpm`/`key` is
-kept (BPM/key detection only runs for whichever of the two is still unset). A previously `READY` track that
+way or via `POST /api/tracks/{id}/reanalyze` — keeps title/artists/genres (re-embedded from the DB) and
+the cover (carried over from the current file, center-cropped to a 1:1 square if it wasn't already,
+bumping `coverVersion` when cropped). On upload and on the automatic startup retry, any existing
+`bpm`/`key` (e.g. from the file's tags) is kept and detection only runs for whichever of the two is unset;
+`POST /api/tracks/{id}/reanalyze` instead always re-detects both and overwrites them (see there). A previously `READY` track that
 now fails a step becomes `FAILED`. Poll `GET /api/tracks/queue` for live progress, including which of the
-five steps (`VALIDATION`, `REMUX`, `PREVIEW_GENERATION`, `BPM_ANALYSIS`, `KEY_ANALYSIS`) is currently
-running.
+steps (`VALIDATION`, `REMUX`, `PREVIEW_GENERATION`, `BPM_ANALYSIS`, `KEY_ANALYSIS`,
+`REACTIVITY_ANALYSIS`) is currently running.
 
 Response `201`: the created track, same shape as `GET /api/tracks/{id}`.
 
@@ -595,8 +634,9 @@ back to `QUEUED`) does not actually re-enqueue the track for analysis.
 ## `PUT /api/tracks/{id}/cover`
 
 **Requires a JWT with role `EDITOR` or `ADMIN`.** Replaces the track's embedded cover art. There's no
-separate cover storage (see `GET /{id}/cover` above) — this writes the image straight into the
-original audio file's artwork tag, replacing whatever was embedded before.
+separate cover storage (see `GET /{id}/cover` above) — non-square uploads are center-cropped to a 1:1
+square first and then written straight into the original audio file's artwork tag, replacing whatever was
+embedded before.
 
 Request: `multipart/form-data` with a single part named `file` — a `.jpg`/`.jpeg` or `.png` image
 (checked by `Content-Type`; max 200MB, same global limit as track uploads).
@@ -638,6 +678,24 @@ Response: `204 No Content`, or `404` if the track doesn't exist.
 
 ---
 
+## `POST /api/tracks/reanalyze`
+
+**Requires a JWT with role `ADMIN`.** Queues every track in the library (in id order) through the
+full analysis pipeline — same pipeline and BPM/key re-detection & overwriting behavior as
+`POST /api/tracks/{id}/reanalyze` above. Tracks already queued or actively running a full analysis
+are skipped so duplicate jobs are not enqueued.
+
+Response `200`:
+```json
+{ "queuedCount": 42 }
+```
+
+Errors:
+- `401` if not authenticated.
+- `403` if the caller is authenticated but not an `ADMIN`.
+
+---
+
 ## `POST /api/tracks/{id}/reanalyze`
 
 **Requires a JWT with role `EDITOR` or `ADMIN`.** Puts one track back through the full analysis pipeline
@@ -646,7 +704,30 @@ above for what the pipeline does and what survives a re-analysis). Works regardl
 status, not just `FAILED` — also useful to recover a track stuck `PROCESSING`/`QUEUED` from before a
 server crash, or to simply force a clean re-check of an already-`READY` track.
 
+**BPM and key are always detected again and overwritten**, including values that came from the file's tags,
+an earlier analysis, or a manual edit. If detection fails for one of them, the track keeps its previous
+value for it (and only becomes `FAILED` if it had none). The re-detect request is held in memory: if the
+server restarts before the track is processed, the startup retry re-queues it without re-detection.
+
 Response: `204 No Content`, or `404` if the track doesn't exist.
+
+---
+
+## `POST /api/tracks/reanalyze`
+
+**Requires a JWT with role `ADMIN`.** Queues every track in the library (in id order) through the
+full analysis pipeline — same pipeline and BPM/key re-detection & overwriting behavior as
+`POST /api/tracks/{id}/reanalyze` above. Tracks already queued or actively running a full analysis
+are skipped so duplicate jobs are not enqueued.
+
+Response `200`:
+```json
+{ "queuedCount": 42 }
+```
+
+Errors:
+- `401` if not authenticated.
+- `403` if the caller is authenticated but not an `ADMIN`.
 
 ---
 

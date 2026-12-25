@@ -61,6 +61,14 @@ public class Track {
      */
     private String previewFileName;
 
+    /**
+     * Name of the pre-computed ambient-mode bass reactivity file (see {@link BassReactivity}) as
+     * stored on disk (see app.storage.reactivity-dir). Null until analysed, or if that analysis
+     * failed: it's optional, so a failure never fails the track. Existing tracks get it from
+     * {@code ReactivityBackfillRunner} on startup.
+     */
+    private String reactivityFileName;
+
     @Enumerated(EnumType.STRING)
     private TrackStatus status;
 

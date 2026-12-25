@@ -36,22 +36,57 @@ class TrackAnalysisStatusService {
         });
     }
 
-    /** Returns the track's previous preview file name (possibly {@code null}), so the caller can
-     * clean it up after a re-analysis — or empty if the track was deleted mid-pipeline. */
+    /**
+     * Returns the track's previous preview and reactivity file names (either possibly {@code null}),
+     * so the caller can clean them up after a re-analysis — or empty if the track was deleted
+     * mid-pipeline.
+     *
+     * @param reactivityFileName {@code null} if the (optional) reactivity analysis failed
+     */
     @Transactional
-    Optional<ReadyResult> markReady(Long trackId, String previewFileName, int bpm, String key) {
+    Optional<ReadyResult> markReady(Long trackId, String previewFileName, int bpm, String key,
+            String reactivityFileName) {
         return trackRepository.findById(trackId).map(track -> {
-            String previousPreviewFileName = track.getPreviewFileName();
+            ReadyResult previous = new ReadyResult(track.getPreviewFileName(), track.getReactivityFileName());
             track.setStatus(TrackStatus.READY);
             track.setPreviewFileName(previewFileName);
+            track.setReactivityFileName(reactivityFileName);
             track.setBpm(bpm);
             track.setKey(key);
             trackRepository.save(track);
-            return new ReadyResult(previousPreviewFileName);
+            return previous;
         });
     }
 
-    record ReadyResult(String previousPreviewFileName) {
+    record ReadyResult(String previousPreviewFileName, String previousReactivityFileName) {
+    }
+
+    /** The preview to analyse for a reactivity backfill, if the track still needs one. */
+    @Transactional(readOnly = true)
+    Optional<String> findPreviewNeedingReactivity(Long trackId) {
+        return trackRepository.findById(trackId)
+                .filter(track -> track.getStatus() == TrackStatus.READY)
+                .filter(track -> track.getReactivityFileName() == null)
+                .map(Track::getPreviewFileName);
+    }
+
+    /**
+     * Attaches a backfilled reactivity file, but only if the track is still {@code READY}, still
+     * has the preview it was computed from, and still has none — a re-analysis or delete may have
+     * happened while it was being computed. Returns false if it wasn't attached; the caller then
+     * owns (and should delete) the file.
+     */
+    @Transactional
+    boolean attachReactivity(Long trackId, String analysedPreviewFileName, String reactivityFileName) {
+        return trackRepository.findById(trackId)
+                .filter(track -> track.getStatus() == TrackStatus.READY)
+                .filter(track -> analysedPreviewFileName.equals(track.getPreviewFileName()))
+                .filter(track -> track.getReactivityFileName() == null)
+                .map(track -> {
+                    track.setReactivityFileName(reactivityFileName);
+                    trackRepository.save(track);
+                    return true;
+                }).orElse(false);
     }
 
     @Transactional
@@ -81,11 +116,15 @@ class TrackAnalysisStatusService {
     /** Swaps a track's stored file over to the remux step's output. Returns false (a safe no-op
      * for the caller) if the track was deleted mid-pipeline. */
     @Transactional
-    boolean completeRemux(Long trackId, String newFileName, String newFileFormat, long newSizeBytes) {
+    boolean completeRemux(Long trackId, String newFileName, String newFileFormat, long newSizeBytes,
+            boolean bumpCoverVersion) {
         return trackRepository.findById(trackId).map(track -> {
             track.setFileName(newFileName);
             track.setFileFormat(newFileFormat);
             track.setSizeBytes(newSizeBytes);
+            if (bumpCoverVersion) {
+                track.setCoverVersion(Math.max(System.currentTimeMillis(), track.getCoverVersion() + 1));
+            }
             trackRepository.save(track);
             return true;
         }).orElse(false);

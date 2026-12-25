@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
-import { KeyRound, Ticket, Copy, Check, Loader2, AlertCircle, MoreHorizontal, LogOut, Sparkles, Sparkle, AudioLines } from "lucide-react";
+import { KeyRound, Ticket, Copy, Check, Loader2, AlertCircle, MoreHorizontal, LogOut, Sparkles, Sparkle, AudioLines, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
@@ -12,6 +12,7 @@ import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuIte
 import { useAuth } from "@/components/providers/auth-provider";
 import { usePlayer } from "@/components/providers/player-provider";
 import { ApiError, authApi, Role } from "@/lib/api";
+import { ReanalyzeAllDialog } from "@/components/views/reanalyze-all-dialog";
 
 const ROLES: Role[] = ["USER", "EDITOR", "ADMIN"];
 
@@ -244,6 +245,7 @@ export function ProfileMenu() {
   const router = useRouter();
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const [generateCodeOpen, setGenerateCodeOpen] = useState(false);
+  const [reanalyzeAllOpen, setReanalyzeAllOpen] = useState(false);
   const isAdmin = user?.role === 'ADMIN';
 
   const handleLogout = async () => {
@@ -282,6 +284,14 @@ export function ProfileMenu() {
                 className="focus:!bg-zinc-800 focus:!text-white hover:!bg-zinc-800 hover:!text-white cursor-pointer rounded-md py-2"
               >
                 <Ticket className="w-4 h-4 mr-2" /> <span className="text-sm">Generate Registration Code</span>
+              </DropdownMenuItem>
+            )}
+            {isAdmin && (
+              <DropdownMenuItem
+                onClick={() => setReanalyzeAllOpen(true)}
+                className="focus:!bg-zinc-800 focus:!text-white hover:!bg-zinc-800 hover:!text-white cursor-pointer rounded-md py-2"
+              >
+                <RefreshCw className="w-4 h-4 mr-2" /> <span className="text-sm">Reanalyze All Tracks</span>
               </DropdownMenuItem>
             )}
             <DropdownMenuSeparator className="bg-zinc-800 my-1" />
@@ -395,6 +405,7 @@ export function ProfileMenu() {
 
       <ChangePasswordDialog open={changePasswordOpen} onOpenChange={setChangePasswordOpen} />
       {isAdmin && <GenerateCodeDialog open={generateCodeOpen} onOpenChange={setGenerateCodeOpen} />}
+      {isAdmin && <ReanalyzeAllDialog open={reanalyzeAllOpen} onOpenChange={setReanalyzeAllOpen} />}
     </>
   );
 }

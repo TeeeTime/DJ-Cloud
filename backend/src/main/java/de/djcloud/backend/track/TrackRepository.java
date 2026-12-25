@@ -19,6 +19,9 @@ public interface TrackRepository extends JpaRepository<Track, Long>, JpaSpecific
 
     List<Track> findByStatus(TrackStatus status);
 
+    /** Tracks still missing ambient-mode bass reactivity data (see ReactivityBackfillRunner). */
+    List<Track> findByStatusAndPreviewFileNameIsNotNullAndReactivityFileNameIsNullOrderById(TrackStatus status);
+
     /**
      * {@code @EntityGraph} eagerly loads {@code artists}/{@code genres} in this query so
      * {@link TrackResponse#fromEntity} can read them later — the session these lazy

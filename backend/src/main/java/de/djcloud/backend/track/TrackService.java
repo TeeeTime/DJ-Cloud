@@ -15,6 +15,8 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -173,7 +175,9 @@ public class TrackService {
 
     /**
      * Writes a new cover image straight into the track's audio file (there's no separate cover
-     * storage — see `GET /{id}/cover`), replacing whatever artwork was embedded before.
+     * storage — see {@code GET /{id}/cover}), replacing whatever artwork was embedded before.
+     * Non-square uploads are center-cropped to a 1:1 square first so every stored and served cover
+     * matches the square UI display.
      */
     @Transactional
     public long updateCover(Long id, MultipartFile file) {
@@ -205,13 +209,16 @@ public class TrackService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Uploaded cover image could not be read", ex);
         }
 
+        CoverArt cover = CoverImages.cropToSquare(new CoverArt(imageData, mimeType));
+
         try {
-            audioMetadataWriter.writeArtwork(audioFile, imageData, mimeType);
+            audioMetadataWriter.writeArtwork(audioFile, cover.data(), cover.mimeType());
         } catch (AudioMetadataException ex) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
                     "Could not update audio file metadata", ex);
         }
 
+        track.setSizeBytes(audioFile.length());
         return bumpCoverVersion(track);
     }
 
@@ -260,7 +267,53 @@ public class TrackService {
         Track track = findOrThrow(id);
         track.setStatus(TrackStatus.QUEUED);
         trackRepository.save(track);
-        trackAnalysisQueue.enqueue(track.getId(), track.getTitle());
+        // An explicit re-analysis always detects BPM and key again (overwriting values from tags,
+        // earlier analyses or manual edits); upload and startup retries keep existing ones.
+        Long trackId = track.getId();
+        String title = track.getTitle();
+        runAfterCommit(() -> trackAnalysisQueue.enqueue(trackId, title, true));
+    }
+
+    /**
+     * Puts every track in the library back through the full analysis pipeline (with BPM/key
+     * re-detection), skipping tracks already queued or actively running a full analysis.
+     */
+    @Transactional
+    public int reanalyzeAll() {
+        Set<Long> pendingIds = trackAnalysisQueue.pendingFullAnalysisTrackIds();
+        List<Track> tracks = trackRepository.findAllByOrderById().stream()
+                .filter(track -> !pendingIds.contains(track.getId()))
+                .toList();
+        if (tracks.isEmpty()) {
+            return 0;
+        }
+
+        tracks.forEach(track -> track.setStatus(TrackStatus.QUEUED));
+        trackRepository.saveAll(tracks);
+
+        runAfterCommit(() -> tracks.forEach(
+                track -> trackAnalysisQueue.enqueue(track.getId(), track.getTitle(), true)));
+
+        return tracks.size();
+    }
+
+    /**
+     * Runs {@code action} once the current transaction commits (immediately if there is none). Used
+     * to enqueue analysis jobs only after the {@code QUEUED} status is committed: enqueued earlier,
+     * a fast pipeline run could set the track {@code READY} before this transaction commits, and the
+     * commit would then overwrite it back to {@code QUEUED}, leaving it stuck there.
+     */
+    private static void runAfterCommit(Runnable action) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    action.run();
+                }
+            });
+        } else {
+            action.run();
+        }
     }
 
     @Transactional
@@ -275,6 +328,7 @@ public class TrackService {
         trackRepository.delete(track);
         trackStorageService.deleteByFileName(track.getFileName());
         trackStorageService.deletePreviewByFileName(track.getPreviewFileName());
+        trackStorageService.deleteReactivityByFileName(track.getReactivityFileName());
     }
 
     @Transactional(readOnly = true)

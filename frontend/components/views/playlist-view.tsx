@@ -64,7 +64,7 @@ function describeLoadError(err: unknown): string {
 
 export function PlaylistView({ playlistId }: PlaylistViewProps) {
   const { token, user } = useAuth();
-  const { currentTrack, setCurrentTrack, isPlaying, setIsPlaying, setActiveTrackOrder, tracksVersion } = usePlayer();
+  const { currentTrack, setCurrentTrack, isPlaying, setIsPlaying, setActiveTrackOrder, tracksVersion, patchTrack: patchLibraryTrack } = usePlayer();
   const { refreshPlaylists } = usePlaylists();
   const canUpload = user?.role === 'EDITOR' || user?.role === 'ADMIN';
 
@@ -90,6 +90,7 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
     hasMore: hasMoreTracks,
     loadMore: loadMoreTracks,
     reset: resetTracks,
+    patchTrack,
   } = usePagedTracks({
     query: debouncedSearchQuery,
     sortConfig,
@@ -316,6 +317,10 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
     setReanalyzeError(null);
     try {
       await tracksApi.reanalyze(track.id, token);
+      // The backend just set it to QUEUED — mirror that locally (here and in the library list) so
+      // the row turns unplayable and the active-tracks poll flips it back once it's READY again.
+      patchTrack(track.id, { status: 'QUEUED' });
+      patchLibraryTrack(track.id, { status: 'QUEUED' });
     } catch (err) {
       setReanalyzeError(err instanceof ApiError ? err.message : "Reanalysis failed. Please try again.");
     } finally {

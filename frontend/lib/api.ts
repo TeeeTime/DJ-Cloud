@@ -143,6 +143,10 @@ export interface CoverVersionResponse {
   coverVersion: number;
 }
 
+export interface ReanalyzeAllResponse {
+  queuedCount: number;
+}
+
 /** The only cover sizes the backend serves (see GET /api/tracks/{id}/cover in backend/API.md). */
 export type CoverSize = 64 | 128 | 512;
 
@@ -235,7 +239,13 @@ export interface GenreDistributionResponse {
   count: number;
 }
 
-export type AnalysisStep = "VALIDATION" | "REMUX" | "PREVIEW_GENERATION" | "BPM_ANALYSIS" | "KEY_ANALYSIS";
+export type AnalysisStep =
+  | "VALIDATION"
+  | "REMUX"
+  | "PREVIEW_GENERATION"
+  | "BPM_ANALYSIS"
+  | "KEY_ANALYSIS"
+  | "REACTIVITY_ANALYSIS";
 
 export interface QueueStatus {
   queued: { trackId: number; title: string }[];
@@ -350,6 +360,9 @@ export const tracksApi = {
   reanalyze: (id: number, token: string) =>
     request<void>(`/api/tracks/${id}/reanalyze`, { method: "POST" }, token),
 
+  reanalyzeAll: (token: string) =>
+    request<ReanalyzeAllResponse>("/api/tracks/reanalyze", { method: "POST" }, token),
+
   audioUrl: (id: number) => `${API_BASE_URL}/api/tracks/${id}/audio`,
 
   /** Stable per (track, size, cover version) so the browser can cache it — fetched with an
@@ -358,6 +371,10 @@ export const tracksApi = {
     `${API_BASE_URL}/api/tracks/${id}/cover?size=${size}&v=${version}`,
 
   downloadUrl: (id: number) => `${API_BASE_URL}/api/tracks/${id}/download`,
+
+  /** Pre-computed ambient-mode bass reactivity (binary) — fetched with an Authorization header by
+   * lib/reactivity-cache.ts. */
+  reactivityUrl: (id: number) => `${API_BASE_URL}/api/tracks/${id}/reactivity`,
 
   queue: () => request<QueueStatus>("/api/tracks/queue", { method: "GET" }),
 };

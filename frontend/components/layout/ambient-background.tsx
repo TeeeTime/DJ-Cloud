@@ -4,22 +4,19 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Kawarp from "@kawarp/core";
 import { usePlayer } from "@/components/providers/player-provider";
 import { useCover } from "@/lib/cover-cache";
-import { BassReactiveTracker } from "@/lib/audio-reactive";
+import { MediaClock, sampleBass, type BassSample } from "@/lib/audio-reactive";
+import { useReactivity, type ReactivityResult } from "@/lib/reactivity-cache";
 import type { Track } from "@/lib/data";
+import { getAmbientDefault } from "@/lib/ambient-defaults";
 
-const AMBIENT_PALETTES = [
-  ["#7c3aed", "#2563eb", "#06b6d4", "#db2777"], // Violet / Cobalt / Cyan / Pink
-  ["#4f46e5", "#9333ea", "#e11d48", "#0284c7"], // Indigo / Purple / Rose / Sky
-  ["#0891b2", "#059669", "#3b82f6", "#7c3aed"], // Cyan / Emerald / Blue / Violet
-  ["#db2777", "#ea580c", "#9333ea", "#06b6d4"], // Pink / Orange / Purple / Cyan
-  ["#0d9488", "#4338ca", "#0284c7", "#a855f7"], // Teal / Deep Indigo / Sky / Purple
-  ["#e11d48", "#7c3aed", "#2563eb", "#d97706"], // Crimson / Violet / Cobalt / Amber
-] as const;
+// Shown until the first play of a page load (see AmbientBackground). Kawarp's gradient loader
+// takes a colour list; an all-black one renders a plain black field.
+const BLACK_PALETTE = ["#000000", "#000000", "#000000", "#000000"];
 
 // Matches the opacity transition when toggling ambient mode and Kawarp's crossfade duration.
 const FADE_MS = 1000;
 
-// If a track's cover takes longer than this to arrive, fall back to its palette gradient so the
+// If a track's cover takes longer than this to arrive, fall back to its generated cover so the
 // background doesn't stay blank indefinitely (the cover will still crossfade in once it arrives).
 const READY_TIMEOUT_MS = 4000;
 
@@ -28,7 +25,10 @@ const READY_TIMEOUT_MS = 4000;
 // and Retina displays with no visible improvement.
 const MAX_RENDER_WIDTH = 1280;
 
-const SCALE_LERP_ATTACK = 0.35;
+// The pre-computed pulse already ramps in smoothly just before each kick, so the scale follows it
+// almost directly on the way up (a slow attack would push the peak behind the beat again) and only
+// eases off on the way down.
+const SCALE_LERP_ATTACK = 0.6;
 const SCALE_LERP_RELEASE = 0.08;
 
 function lerp(min: number, max: number, t: number): number {
@@ -71,16 +71,29 @@ function computeAmbientVisuals(intensity: number): AmbientVisuals {
   };
 }
 
-function getTrackPalette(trackId?: number, title?: string): string[] {
-  if (!trackId && !title) return [...AMBIENT_PALETTES[0]];
-  let hash = trackId ?? 0;
-  if (title) {
-    for (let i = 0; i < title.length; i++) {
-      hash = (hash * 31 + title.charCodeAt(i)) | 0;
-    }
-  }
-  const index = Math.abs(hash) % AMBIENT_PALETTES.length;
-  return [...AMBIENT_PALETTES[index]];
+// 128px matches Kawarp's internal Kawase blur resolution (BLUR_SIZE = 128) and shares the
+// cover cache with the bottom player.
+const AMBIENT_COVER_SIZE = 128;
+
+function toSquareCoverSource(img: HTMLImageElement): TexImageSource {
+  const { naturalWidth: width, naturalHeight: height } = img;
+  if (width === height) return img;
+
+  // Defense-in-depth center-crop (matching CSS object-cover) in case a non-square image slips
+  // through from an older browser cache or a format the backend's ImageIO could not decode.
+  const side = Math.min(width, height);
+  const target = Math.min(side, AMBIENT_COVER_SIZE);
+  const sx = Math.floor((width - side) / 2);
+  const sy = Math.floor((height - side) / 2);
+
+  const canvas = document.createElement("canvas");
+  canvas.width = target;
+  canvas.height = target;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return img;
+
+  ctx.drawImage(img, sx, sy, side, side, 0, 0, target, target);
+  return canvas;
 }
 
 function sizeCanvasToContainer(canvas: HTMLCanvasElement, container: HTMLElement) {
@@ -99,27 +112,19 @@ function sizeCanvasToContainer(canvas: HTMLCanvasElement, container: HTMLElement
 }
 
 /**
- * Static fallback used only if WebGL initialization fails on a device/browser.
+ * Static fallback used only if WebGL initialization fails on a device/browser: the generated
+ * cover, blurred with CSS.
  */
-function StaticPaletteFallback({ track }: { track: Track | null }) {
-  const [c1, c2, c3, c4] = getTrackPalette(track?.id, track?.title);
+function StaticGeneratedFallback({ track }: { track: Track | null }) {
+  const dataUrl = useMemo(
+    () => getAmbientDefault(track?.id, track?.title).canvas.toDataURL(),
+    [track?.id, track?.title]
+  );
   return (
-    <div className="absolute inset-0 bg-black">
+    <div className="absolute inset-0 bg-black overflow-hidden">
       <div
-        className="absolute w-[65%] h-[65%] -top-[10%] -left-[10%] rounded-full"
-        style={{ background: `radial-gradient(circle, ${c1} 0%, transparent 70%)` }}
-      />
-      <div
-        className="absolute w-[70%] h-[70%] -bottom-[10%] -right-[10%] rounded-full"
-        style={{ background: `radial-gradient(circle, ${c2} 0%, transparent 70%)` }}
-      />
-      <div
-        className="absolute w-[60%] h-[60%] top-[20%] left-[20%] rounded-full"
-        style={{ background: `radial-gradient(circle, ${c3} 0%, transparent 65%)` }}
-      />
-      <div
-        className="absolute w-[55%] h-[55%] top-[10%] right-[10%] rounded-full"
-        style={{ background: `radial-gradient(circle, ${c4} 0%, transparent 70%)` }}
+        className="absolute -inset-[15%] bg-cover bg-center"
+        style={{ backgroundImage: `url(${dataUrl})`, filter: "blur(80px) saturate(1.3)" }}
       />
     </div>
   );
@@ -127,6 +132,7 @@ function StaticPaletteFallback({ track }: { track: Track | null }) {
 
 function AmbientShaderLayer({
   track,
+  revealed,
   isVisible,
   isPlaying,
   intensity,
@@ -134,6 +140,8 @@ function AmbientShaderLayer({
   audioRef,
 }: {
   track: Track | null;
+  /** False until the first play: Kawarp shows black, then crossfades to the track like a track change. */
+  revealed: boolean;
   isVisible: boolean;
   isPlaying: boolean;
   intensity: number;
@@ -143,7 +151,8 @@ function AmbientShaderLayer({
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const kawarpRef = useRef<Kawarp | null>(null);
-  const bassTrackerRef = useRef<BassReactiveTracker | null>(null);
+  const mediaClockRef = useRef(new MediaClock());
+  const bassSampleRef = useRef<BassSample>({ pulse: 0, sustained: 0 });
 
   const [ready, setReady] = useState(false);
   const [webglFailed, setWebglFailed] = useState(false);
@@ -176,9 +185,14 @@ function AmbientShaderLayer({
     audioReactiveRef.current = audioReactive;
   }, [audioReactive]);
 
-  // 128px matches Kawarp's internal Kawase blur resolution (BLUR_SIZE = 128) and shares the
-  // cover cache with the bottom player.
-  const coverSrc = useCover(track?.id, track?.coverVersion ?? 0, 128);
+  // Pre-computed bass reactivity for the current track; null (no data yet) simply means no pulsing.
+  const reactivity = useReactivity(track?.id, audioReactive);
+  const reactivityRef = useRef<ReactivityResult | undefined>(reactivity);
+  useEffect(() => {
+    reactivityRef.current = reactivity;
+  }, [reactivity]);
+
+  const coverSrc = useCover(track?.id, track?.coverVersion ?? 0, AMBIENT_COVER_SIZE);
 
   const clearTransitionStopTimer = useCallback(() => {
     if (transitionStopTimerRef.current !== null) {
@@ -192,7 +206,7 @@ function AmbientShaderLayer({
       cancelAnimationFrame(audioRafRef.current);
       audioRafRef.current = null;
     }
-    bassTrackerRef.current?.reset();
+    mediaClockRef.current.reset();
     currentScaleRef.current = 1.0;
     if (kawarpRef.current) {
       kawarpRef.current.scale = 1.0;
@@ -210,9 +224,6 @@ function AmbientShaderLayer({
 
   const startAudioLoop = useCallback(() => {
     if (audioRafRef.current !== null) return;
-    if (!bassTrackerRef.current) {
-      bassTrackerRef.current = new BassReactiveTracker();
-    }
 
     const tick = (now: number) => {
       const kawarp = kawarpRef.current;
@@ -222,7 +233,15 @@ function AmbientShaderLayer({
       }
 
       const v = visualsRef.current;
-      const { pulse, sustained } = bassTrackerRef.current!.sample(audioRef.current, now);
+      const data = reactivityRef.current;
+      const audio = audioRef.current;
+      let pulse = 0;
+      let sustained = 0;
+      if (data && audio) {
+        const sample = sampleBass(data, mediaClockRef.current.read(audio, now), bassSampleRef.current);
+        pulse = sample.pulse;
+        sustained = sample.sustained;
+      }
 
       const speedMultiplier = 1 + pulse * v.audioSpeedBoost + sustained * 0.45;
       kawarp.animationSpeed = v.baseSpeed * speedMultiplier;
@@ -407,36 +426,48 @@ function AmbientShaderLayer({
     syncLoopState(false);
   }, [isPlaying, isVisible, audioReactive, syncLoopState]);
 
-  // Feed the current track's cover (or deterministic palette gradient if coverless) into Kawarp.
+  // Feed the current track's cover (or its generated cover if coverless) into Kawarp.
   useEffect(() => {
     const kawarp = kawarpRef.current;
     if (!kawarp || !track || webglFailed) return;
 
+    // Before the first play: plain black. Revealing later goes through the normal source change
+    // below, so it gets exactly the same Kawarp crossfade as switching tracks.
+    if (!revealed) {
+      if (lastAppliedSourceRef.current !== "black") {
+        const isInitial = !hasLoadedOnceRef.current;
+        lastAppliedSourceRef.current = "black";
+        kawarp.loadGradient(BLACK_PALETTE, 135);
+        notifySourceApplied(isInitial);
+      }
+      return;
+    }
+
     let cancelled = false;
 
-    const applyGradientFallback = () => {
+    const applyGeneratedFallback = () => {
       if (cancelled || !kawarpRef.current) return;
-      const palette = getTrackPalette(track.id, track.title);
-      const sourceKey = `gradient:${track.id}:${palette.join(",")}`;
+      const generated = getAmbientDefault(track.id, track.title);
+      const sourceKey = `generated:${generated.key}`;
       if (lastAppliedSourceRef.current === sourceKey) return;
       const isInitial = !hasLoadedOnceRef.current;
       lastAppliedSourceRef.current = sourceKey;
-      kawarpRef.current.loadGradient(palette, 135);
+      kawarpRef.current.loadImageElement(generated.canvas);
       notifySourceApplied(isInitial);
     };
 
-    // Track has no cover (or cover fetch failed): use palette gradient immediately.
+    // Track has no cover (or cover fetch failed): use the generated cover immediately.
     if (coverSrc === null) {
-      applyGradientFallback();
+      applyGeneratedFallback();
       return () => {
         cancelled = true;
       };
     }
 
-    // Cover is still being fetched: wait up to READY_TIMEOUT_MS before falling back to gradient
-    // so tracks with covers never briefly flash the fallback palette.
+    // Cover is still being fetched: wait up to READY_TIMEOUT_MS before falling back to the generated
+    // cover so tracks with covers never briefly flash it.
     if (coverSrc === undefined) {
-      const timeout = window.setTimeout(applyGradientFallback, READY_TIMEOUT_MS);
+      const timeout = window.setTimeout(applyGeneratedFallback, READY_TIMEOUT_MS);
       return () => {
         cancelled = true;
         window.clearTimeout(timeout);
@@ -458,11 +489,11 @@ function AmbientShaderLayer({
       if (cancelled || !kawarpRef.current || !img.naturalWidth || !img.naturalHeight) return;
       const isInitial = !hasLoadedOnceRef.current;
       lastAppliedSourceRef.current = sourceKey;
-      kawarpRef.current.loadImageElement(img);
+      kawarpRef.current.loadImageElement(toSquareCoverSource(img));
       notifySourceApplied(isInitial);
     };
     img.onerror = () => {
-      applyGradientFallback();
+      applyGeneratedFallback();
     };
     img.src = coverSrc;
 
@@ -471,7 +502,7 @@ function AmbientShaderLayer({
       img.onload = null;
       img.onerror = null;
     };
-  }, [track, coverSrc, webglFailed, notifySourceApplied]);
+  }, [track, revealed, coverSrc, webglFailed, notifySourceApplied]);
 
   return (
     <div
@@ -481,7 +512,8 @@ function AmbientShaderLayer({
       }`}
     >
       {webglFailed ? (
-        <StaticPaletteFallback track={track} />
+        // No WebGL, no crossfade: the static fallback just stays black until the first play.
+        revealed ? <StaticGeneratedFallback track={track} /> : null
       ) : (
         <canvas
           ref={canvasRef}
@@ -512,6 +544,16 @@ export function AmbientBackground() {
     audioRef,
   } = usePlayer();
 
+  // The provider pre-selects the first playable library track on load, but that track isn't
+  // "playing" yet: the ambient shows black until the first play of this page load, then
+  // crossfades to the track exactly like a track change (see AmbientShaderLayer's `revealed`).
+  // Never resets, so pausing later keeps the ambient. Lives here, in the app shell, so client-side
+  // navigation doesn't reset it either — only a full page load does.
+  const [hasPlayed, setHasPlayed] = useState(false);
+  if (isPlaying && !hasPlayed) {
+    setHasPlayed(true);
+  }
+
   const isVisible = ambientMode && !!currentTrack;
 
   // Only keep the WebGL context and GPU framebuffers alive while ambient mode is active
@@ -535,6 +577,7 @@ export function AmbientBackground() {
       {layerMounted && (
         <AmbientShaderLayer
           track={currentTrack ?? null}
+          revealed={hasPlayed}
           isVisible={isVisible}
           isPlaying={isPlaying}
           intensity={ambientIntensity}

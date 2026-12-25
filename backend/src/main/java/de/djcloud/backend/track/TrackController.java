@@ -3,6 +3,7 @@ package de.djcloud.backend.track;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -100,6 +101,15 @@ public class TrackController {
     }
 
     /**
+     * Puts every track in the library back through the full analysis pipeline (with BPM and key
+     * re-detection), skipping any track already queued or actively running a full analysis.
+     */
+    @PostMapping("/reanalyze")
+    public ReanalyzeAllResponse reanalyzeAllTracks() {
+        return new ReanalyzeAllResponse(trackService.reanalyzeAll());
+    }
+
+    /**
      * Puts one track back through the full analysis pipeline — the manual way to retry a
      * {@code FAILED} track (or recover one stuck {@code PROCESSING}/{@code QUEUED} from before a
      * crash) without restarting the whole server, which only re-queues {@code FAILED} tracks on
@@ -161,10 +171,32 @@ public class TrackController {
     }
 
     /**
+     * The track's pre-computed ambient-mode bass reactivity (see {@link BassReactivity} for the
+     * binary format). Requires authentication like {@code getAudio}, since it's derived from the
+     * audio; fetched with an {@code Authorization} header, so no media token is involved. 404 if the
+     * track has none (not analysed yet, or that optional analysis failed).
+     */
+    @GetMapping("/{id}/reactivity")
+    public ResponseEntity<byte[]> getReactivity(@PathVariable Long id) throws IOException {
+        Track track = trackService.findEntity(id);
+        File file = track.getReactivityFileName() == null ? null
+                : trackStorageService.resolveReactivity(track.getReactivityFileName());
+        if (file == null || !file.exists()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "No reactivity data for this track");
+        }
+
+        return ResponseEntity.ok()
+                // replaced (under a new file name) on every re-analysis; the frontend caches it in memory
+                .cacheControl(CacheControl.noCache().cachePrivate())
+                .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                .body(Files.readAllBytes(file.toPath()));
+    }
+
+    /**
      * Reads the embedded cover art directly out of the audio file's tag and streams it back — no
-     * separate cover image is ever stored. With {@code ?size=} the image is downscaled to fit (see
-     * {@link CoverThumbnails}, which also caches those results in memory); without it, the original
-     * bytes are re-read from the file on each request.
+     * separate cover image is ever stored. Non-square artwork is always center-cropped to a 1:1
+     * square; with {@code ?size=} the image is additionally downscaled to fit (see
+     * {@link CoverThumbnails}, which also caches those results in memory).
      *
      * <p>{@code ?v=} is the track's {@code coverVersion}; when present the response is marked as
      * immutable for browsers, since a changed cover always gets a new version and thus a new URL.
@@ -208,6 +240,8 @@ public class TrackController {
 
         if (size != null) {
             cover = coverThumbnails.resize(track.getId(), track.getCoverVersion(), size, cover);
+        } else {
+            cover = CoverImages.cropToSquare(cover);
         }
         return coverResponse(cover, cacheControl);
     }
@@ -283,8 +317,9 @@ public class TrackController {
     }
 
     /**
-     * Replaces the track's embedded cover art. There's no separate cover storage (see
-     * `GET /{id}/cover`) — this writes straight into the original audio file's artwork tag.
+     * Replaces the track's embedded cover art. Non-square images are center-cropped to a 1:1 square
+     * before being written straight into the original audio file's artwork tag (there's no separate
+     * cover storage — see {@code GET /{id}/cover}).
      */
     @PutMapping(value = "/{id}/cover", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public CoverVersionResponse updateCover(@PathVariable Long id, @RequestParam("file") MultipartFile file) {
