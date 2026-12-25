@@ -2,7 +2,7 @@
 
 import React from "react";
 import { animate, motion, PanInfo, useMotionValue, useTransform } from "motion/react";
-import { Disc3, Shuffle, Sparkles, Target } from "lucide-react";
+import { Disc3, Gauge, Music2, Shuffle, Sparkles, Target } from "lucide-react";
 import { useCover } from "@/lib/cover-cache";
 import { cn } from "@/lib/utils";
 import type { DigItem, SwipeDirection } from "@/components/dig/dig-types";
@@ -29,21 +29,17 @@ export const cardVariants = {
 };
 
 const TIER_STYLE = {
-  DIRECT: { icon: Target, className: "bg-emerald-500/15 text-emerald-200 border-emerald-400/30" },
+  DIRECT: { icon: Target, className: "bg-blue-500/15 text-blue-200 border-blue-400/30" },
   SIBLING: { icon: Sparkles, className: "bg-fuchsia-500/15 text-fuchsia-200 border-fuchsia-400/30" },
-  WILDCARD: { icon: Shuffle, className: "bg-amber-500/15 text-amber-200 border-amber-400/30" },
+  BPM_MATCH: { icon: Gauge, className: "bg-amber-500/15 text-amber-200 border-amber-400/30" },
+  WILDCARD: { icon: Shuffle, className: "bg-lime-500/15 text-lime-200 border-lime-400/30" },
 } as const;
 
 function tierLabel(item: DigItem): string {
   if (item.tier === "DIRECT") return item.matchedGenre ? `${item.matchedGenre} match` : "Genre match";
   if (item.tier === "SIBLING") return item.viaGenre ? `Related to ${item.viaGenre}` : "Related genre";
+  if (item.tier === "BPM_MATCH") return item.track.bpm ? `${item.track.bpm} BPM match` : "BPM Match";
   return "Wildcard";
-}
-
-/** Stable per-track gradient for tracks without cover art. */
-function fallbackGradient(id: number): string {
-  const hue = (id * 137) % 360;
-  return `radial-gradient(circle at 30% 20%, hsl(${hue} 80% 45%), transparent 60%), radial-gradient(circle at 80% 90%, hsl(${(hue + 80) % 360} 75% 35%), transparent 55%), #09090b`;
 }
 
 interface SwipeCardProps {
@@ -123,13 +119,16 @@ export function SwipeCard({ item, stackIndex, enterFrom, isPlaying, playback, on
         )}
         style={{ boxShadow: isTop ? glow : undefined }}
       >
-        {/* Artwork */}
-        <div className="absolute inset-0" style={{ background: fallbackGradient(track.id) }} />
-        {cover === null && (
-          <div className="absolute inset-0 flex items-center justify-center">
-            <Disc3 className={cn("w-40 h-40 text-white/15", isTop && isPlaying && "animate-[spin_6s_linear_infinite]")} />
-          </div>
-        )}
+        {/* Artwork: same flat zinc placeholder as the library/bottom player for tracks without
+            cover art (not ambient mode's generated art — this deck's cards are plain library
+            browsing, not the ambient visual). */}
+        <div className="absolute inset-0 bg-zinc-900 flex items-center justify-center">
+          {isTop && isPlaying ? (
+            <Disc3 className="w-32 h-32 text-zinc-600 animate-[spin_6s_linear_infinite]" />
+          ) : (
+            <Music2 className="w-24 h-24 text-zinc-700" />
+          )}
+        </div>
         {cover && (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={cover} alt="" draggable={false} className="absolute inset-0 h-full w-full object-cover" />

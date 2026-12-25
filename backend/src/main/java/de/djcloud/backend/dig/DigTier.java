@@ -6,6 +6,8 @@ public enum DigTier {
     DIRECT,
     /** Carries a genre that co-occurs (on some track) with one of the playlist's genres. */
     SIBLING,
-    /** Random pick, only once both pools above are exhausted (or the playlist has no genres yet). */
+    /** BPM within {@link DigService#BPM_TOLERANCE} of the playlist's average, outside the genre pools above. */
+    BPM_MATCH,
+    /** Random pick, only once all pools above are exhausted (or the playlist has no genres/BPMs yet). */
     WILDCARD
 }

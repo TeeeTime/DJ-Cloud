@@ -1,9 +1,11 @@
 package de.djcloud.backend.dig;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -26,6 +28,7 @@ import de.djcloud.backend.genre.GenreRepository;
 import de.djcloud.backend.playlist.Playlist;
 import de.djcloud.backend.playlist.PlaylistService;
 import de.djcloud.backend.playlist.PlaylistTrack;
+import de.djcloud.backend.playlist.PlaylistTrackRepository;
 import de.djcloud.backend.track.Track;
 import de.djcloud.backend.track.TrackRepository;
 import de.djcloud.backend.track.TrackResponse;
@@ -47,21 +50,32 @@ import lombok.RequiredArgsConstructor;
  * <li>DIRECT: tracks sharing a genre with the playlist.</li>
  * <li>SIBLING: tracks carrying a genre that appears, on some track, next to one of the playlist's
  * genres (but isn't one itself).</li>
- * <li>WILDCARD: anything, only once both pools above are empty.</li>
+ * <li>BPM_MATCH: tracks within {@link #BPM_TOLERANCE} BPM of the playlist's average, outside the
+ * genre pools above (so a track that matches both a genre and the tempo is counted once, as the
+ * more specific genre tier).</li>
+ * <li>WILDCARD: anything, only once all pools above are empty.</li>
  * </ol>
- * While both DIRECT and SIBLING have tracks left, a card comes from DIRECT with
- * {@link #DIRECT_WEIGHT} probability, so the deck doesn't stay in one style.
+ * While multiple pools have tracks left, a card comes from each with a probability proportional to
+ * {@link #TIER_WEIGHT}, so the deck doesn't stay in one style.
  */
 @Service
 @RequiredArgsConstructor
 public class DigService {
 
-    static final double DIRECT_WEIGHT = 0.7;
+    /** Relative odds a card comes from each tier when more than one still has tracks left. */
+    static final Map<DigTier, Double> TIER_WEIGHT = Map.of(
+            DigTier.DIRECT, 0.55,
+            DigTier.SIBLING, 0.25,
+            DigTier.BPM_MATCH, 0.20);
+
+    /** How close (in BPM) to the playlist's average a track must be to count as a BPM_MATCH. */
+    static final int BPM_TOLERANCE = 4;
 
     private final PlaylistService playlistService;
     private final TrackRepository trackRepository;
     private final GenreRepository genreRepository;
     private final TrackDeclineRepository trackDeclineRepository;
+    private final PlaylistTrackRepository playlistTrackRepository;
     private final UserRepository userRepository;
 
     @Transactional(readOnly = true)
@@ -89,25 +103,51 @@ public class DigService {
         Specification<Track> direct = playlistGenres.isEmpty() ? null : base.and(inAnyGenre(playlistGenres.keySet()));
         Specification<Track> sibling = siblingNames.isEmpty() ? null : base.and(inAnyGenre(siblingNames.keySet()));
 
-        // Roll which of DIRECT/SIBLING to try first; fall back to the other, then to WILDCARD.
-        boolean directFirst = ThreadLocalRandom.current().nextDouble() < DIRECT_WEIGHT;
-        Map<DigTier, Specification<Track>> order = new LinkedHashMap<>();
-        if (directFirst) {
-            putIfPresent(order, DigTier.DIRECT, direct);
-            putIfPresent(order, DigTier.SIBLING, sibling);
-        } else {
-            putIfPresent(order, DigTier.SIBLING, sibling);
-            putIfPresent(order, DigTier.DIRECT, direct);
-        }
-        order.put(DigTier.WILDCARD, base);
-
-        for (Map.Entry<DigTier, Specification<Track>> entry : order.entrySet()) {
-            Optional<Track> pick = randomPick(entry.getValue());
-            if (pick.isPresent()) {
-                return Optional.of(toCard(pick.get(), entry.getKey(), playlistGenres, siblingNames, siblingParents));
+        Double averageBpm = playlistTrackRepository.findAverageBpm(playlistId);
+        Specification<Track> bpmMatch = null;
+        if (averageBpm != null) {
+            bpmMatch = base.and(bpmWithin((int) Math.round(averageBpm), BPM_TOLERANCE));
+            Set<Long> genreMatchIds = new HashSet<>(playlistGenres.keySet());
+            genreMatchIds.addAll(siblingNames.keySet());
+            if (!genreMatchIds.isEmpty()) {
+                bpmMatch = bpmMatch.and(Specification.not(inAnyGenre(genreMatchIds)));
             }
         }
-        return Optional.empty();
+
+        Map<DigTier, Specification<Track>> candidates = new LinkedHashMap<>();
+        putIfPresent(candidates, DigTier.DIRECT, direct);
+        putIfPresent(candidates, DigTier.SIBLING, sibling);
+        putIfPresent(candidates, DigTier.BPM_MATCH, bpmMatch);
+
+        for (DigTier tier : weightedOrder(candidates.keySet())) {
+            Optional<Track> pick = randomPick(candidates.get(tier));
+            if (pick.isPresent()) {
+                return Optional.of(toCard(pick.get(), tier, playlistGenres, siblingNames, siblingParents));
+            }
+        }
+        return randomPick(base).map(track -> toCard(track, DigTier.WILDCARD, playlistGenres, siblingNames, siblingParents));
+    }
+
+    /** Weighted shuffle without replacement, by {@link #TIER_WEIGHT}: higher weight, more likely first. */
+    private static List<DigTier> weightedOrder(Set<DigTier> tiers) {
+        List<DigTier> remaining = new ArrayList<>(tiers);
+        List<DigTier> order = new ArrayList<>(remaining.size());
+        while (!remaining.isEmpty()) {
+            double total = remaining.stream().mapToDouble(TIER_WEIGHT::get).sum();
+            double roll = ThreadLocalRandom.current().nextDouble() * total;
+            double cumulative = 0;
+            DigTier chosen = remaining.get(remaining.size() - 1);
+            for (DigTier tier : remaining) {
+                cumulative += TIER_WEIGHT.get(tier);
+                if (roll < cumulative) {
+                    chosen = tier;
+                    break;
+                }
+            }
+            remaining.remove(chosen);
+            order.add(chosen);
+        }
+        return order;
     }
 
     /** The playlist's genre names, for the client's "new genre unlocked" detection. */
@@ -227,5 +267,11 @@ public class DigService {
             tagged.select(t.get("id")).where(g.get("id").in(genreIds));
             return root.get("id").in(tagged);
         };
+    }
+
+    private static Specification<Track> bpmWithin(int center, int tolerance) {
+        return (root, query, cb) -> cb.and(
+                cb.greaterThan(root.get("bpm"), 0),
+                cb.between(root.get("bpm"), center - tolerance, center + tolerance));
     }
 }

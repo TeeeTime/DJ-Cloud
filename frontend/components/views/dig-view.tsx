@@ -4,7 +4,6 @@ import React, { useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
 import { useAuth } from "@/components/providers/auth-provider";
-import { usePlayer } from "@/components/providers/player-provider";
 import { usePlaylists } from "@/components/providers/playlist-provider";
 import { ApiError, PlaylistResponse, playlistsApi } from "@/lib/api";
 import { DigTopBar } from "@/components/dig/dig-top-bar";
@@ -18,7 +17,6 @@ import { SwipeDeck } from "@/components/dig/swipe-deck";
  */
 export function DigView() {
   const { token, user } = useAuth();
-  const { ambientMode } = usePlayer();
   const { refreshPlaylists } = usePlaylists();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -87,22 +85,6 @@ export function DigView() {
 
   return (
     <div className="relative flex flex-1 flex-col overflow-hidden">
-      {/* Backdrop glow (ambient mode brings its own) */}
-      {!ambientMode && (
-        <div className="pointer-events-none absolute inset-0 overflow-hidden">
-          <motion.div
-            className="absolute -left-40 -top-40 h-[32rem] w-[32rem] rounded-full bg-fuchsia-600/20 blur-[120px]"
-            animate={{ x: [0, 80, 0], y: [0, 60, 0] }}
-            transition={{ duration: 18, repeat: Infinity, ease: "easeInOut" }}
-          />
-          <motion.div
-            className="absolute -right-40 -bottom-40 h-[34rem] w-[34rem] rounded-full bg-cyan-500/15 blur-[120px]"
-            animate={{ x: [0, -70, 0], y: [0, -50, 0] }}
-            transition={{ duration: 22, repeat: Infinity, ease: "easeInOut" }}
-          />
-        </div>
-      )}
-
       <DigTopBar
         playlist={selected}
         trackCount={trackCount}

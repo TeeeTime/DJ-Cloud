@@ -27,7 +27,7 @@ export function PlaylistPicker({ playlists, loading, error, onPick }: PlaylistPi
         <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }} className="mb-10 md:mb-14 text-center">
           <p className="mb-3 text-xs font-semibold uppercase tracking-[0.3em] text-zinc-500">Crate Digger</p>
           <h1 className="text-4xl md:text-6xl font-black tracking-tighter text-white">
-            Pick a crate to <AuroraText colors={["#e879f9", "#818cf8", "#22d3ee", "#e879f9"]}>fill</AuroraText>
+            Pick a <AuroraText colors={["#3d0000", "#7a0010", "#c2001f", "#ff2030", "#ffffff", "#ff2030", "#c2001f", "#7a0010"]}>crate</AuroraText> to fill
           </h1>
           <p className="mx-auto mt-4 max-w-xl text-sm md:text-base text-zinc-400">
             Swipe through snippets picked from your playlist&apos;s genres and their neighbours.

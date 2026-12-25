@@ -484,7 +484,7 @@ export const playlistsApi = {
   downloadUrl: (id: number) => `${API_BASE_URL}/api/playlists/${id}/download`,
 };
 
-export type DigTier = "DIRECT" | "SIBLING" | "WILDCARD";
+export type DigTier = "DIRECT" | "SIBLING" | "BPM_MATCH" | "WILDCARD";
 
 export interface DigCardResponse {
   track: TrackResponse;

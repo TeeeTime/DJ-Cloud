@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Heart, Loader2, Pause, Play, RotateCcw, X, PartyPopper, Layers, Sparkles, AlertCircle } from "lucide-react";
+import { Heart, Loader2, Pause, Play, RotateCcw, X, AlertCircle } from "lucide-react";
 import { useAuth } from "@/components/providers/auth-provider";
 import { usePlayer } from "@/components/providers/player-provider";
 import { ApiError, DigCardResponse, PlaylistResponse, digApi, playlistsApi } from "@/lib/api";
@@ -12,6 +12,8 @@ import { SwipeCard } from "@/components/dig/swipe-card";
 import type { Playback } from "@/components/dig/scrub-bar";
 import { VolumeControl } from "@/components/layout/volume-control";
 import { DigItem, SNIPPET_SECONDS, SwipeDirection } from "@/components/dig/dig-types";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
 
 /** Cards kept prefetched (the top one plus the two visible behind it). */
 const QUEUE_SIZE = 3;
@@ -19,7 +21,7 @@ const TOAST_MS = 3500;
 /** J / L jump distance. */
 const JUMP_SECONDS = 15;
 
-type Toast = { id: number; kind: "unlock" | "error"; text: string };
+type Toast = { id: number; text: string };
 type HistoryEntry = { dir: SwipeDirection; item: DigItem };
 
 function toItem(card: DigCardResponse): DigItem {
@@ -83,9 +85,9 @@ export function SwipeDeck({ playlist, autoStart, onCountChange, onChangePlaylist
   // Bumped on restart/playlist change so a stale in-flight fill can't append to the new deck.
   const generationRef = useRef(0);
 
-  const pushToast = useCallback((kind: Toast["kind"], text: string) => {
+  const pushToast = useCallback((text: string) => {
     const id = Date.now() + Math.random();
-    setToasts(prev => [...prev.slice(-2), { id, kind, text }]);
+    setToasts(prev => [...prev.slice(-2), { id, text }]);
     setTimeout(() => setToasts(prev => prev.filter(t => t.id !== id)), TOAST_MS);
   }, []);
 
@@ -120,7 +122,7 @@ export function SwipeDeck({ playlist, autoStart, onCountChange, onChangePlaylist
   // it with fresh state instead of resetting here.
   useEffect(() => {
     if (!token) return;
-    // Genres first, so "unlocked" detection is right from the very first add.
+    // Genres first, so the first add's new-genre diff (playlistGenresRef) is correct.
     digApi.genres(playlistId, token)
       .then(names => { playlistGenresRef.current = new Set(names.map(n => n.toLowerCase())); })
       .catch(() => {})
@@ -205,12 +207,6 @@ export function SwipeDeck({ playlist, autoStart, onCountChange, onChangePlaylist
       : digApi.decline(playlistId, trackId, token);
 
     write
-      .then(() => {
-        if (newGenres.length > 0) {
-          const list = newGenres.length === 1 ? newGenres[0] : `${newGenres.slice(0, -1).join(", ")} & ${newGenres.at(-1)}`;
-          pushToast("unlock", `${list} unlocked: widening the dig`);
-        }
-      })
       .catch(err => {
         // Roll back: put the card back on top.
         if (dir === "add") {
@@ -221,12 +217,25 @@ export function SwipeDeck({ playlist, autoStart, onCountChange, onChangePlaylist
         setHistory(null);
         setExitDir(null);
         setQueue([item, ...queueRef.current.filter(i => i.track.id !== trackId)]);
-        pushToast("error", errorText(err, dir === "add" ? "Couldn't add the track." : "Couldn't skip the track."));
+        pushToast(errorText(err, dir === "add" ? "Couldn't add the track." : "Couldn't skip the track."));
       })
       .finally(() => {
         pendingIdsRef.current.delete(trackId);
-        // Newly added genres change the pools: anything prefetched before that is still valid
-        // (just maybe less relevant), so only top up, never discard.
+        // A newly added genre can make an already-queued (but not yet shown) card a DIRECT match
+        // without a round-trip: the frontend already has that card's track genres and the
+        // playlist's up-to-date genre set, so upgrade it in place instead of leaving its
+        // SIBLING/BPM_MATCH/WILDCARD tier stale until it's re-fetched (which may never happen,
+        // since fill() only tops the queue up and never discards still-valid cards).
+        if (newGenres.length > 0) {
+          const genreSet = playlistGenresRef.current;
+          setQueue(queueRef.current.map(i => {
+            if (i.tier === "DIRECT") return i;
+            const matched = i.track.genres
+              .filter(g => genreSet.has(g.toLowerCase()))
+              .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }))[0];
+            return matched ? { ...i, tier: "DIRECT", matchedGenre: matched, viaGenre: null } : i;
+          }));
+        }
         fill();
       });
   }, [token, playlistId, setQueue, onCountChange, pushToast, fill]);
@@ -253,7 +262,7 @@ export function SwipeDeck({ playlist, autoStart, onCountChange, onChangePlaylist
       setQueue([item, ...queueRef.current.filter(i => i.track.id !== item.track.id)]);
     } catch (err) {
       setHistory(history);
-      pushToast("error", errorText(err, "Couldn't undo."));
+      pushToast(errorText(err, "Couldn't undo."));
     }
   }, [history, token, playlistId, onCountChange, setQueue, pushToast]);
 
@@ -272,7 +281,7 @@ export function SwipeDeck({ playlist, autoStart, onCountChange, onChangePlaylist
       setQueue([]);
       await fill();
     } catch (err) {
-      pushToast("error", errorText(err, "Couldn't restart the deck."));
+      pushToast(errorText(err, "Couldn't restart the deck."));
     } finally {
       setRestarting(false);
     }
@@ -343,14 +352,9 @@ export function SwipeDeck({ playlist, autoStart, onCountChange, onChangePlaylist
               initial={{ opacity: 0, y: -16, scale: 0.9 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -10, scale: 0.95 }}
-              className={cn(
-                "flex items-center gap-2 rounded-full border px-4 py-2 text-sm font-medium shadow-2xl backdrop-blur-xl",
-                t.kind === "unlock"
-                  ? "border-fuchsia-400/30 bg-gradient-to-r from-fuchsia-600/40 via-violet-600/40 to-cyan-600/40 text-white"
-                  : "border-red-900 bg-red-950/80 text-red-200"
-              )}
+              className="flex items-center gap-2 rounded-full border border-red-900 bg-red-950/80 px-4 py-2 text-sm font-medium text-red-200 shadow-2xl backdrop-blur-xl"
             >
-              {t.kind === "unlock" ? <Sparkles className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
+              <AlertCircle className="w-4 h-4 shrink-0" />
               <span className="truncate">{t.text}</span>
             </motion.div>
           ))}
@@ -359,40 +363,7 @@ export function SwipeDeck({ playlist, autoStart, onCountChange, onChangePlaylist
 
       {/* Deck */}
       <div className="relative w-[min(88vw,380px)] h-[min(58dvh,540px)] min-h-[340px]">
-        {showEmpty ? (
-          <motion.div
-            initial={{ opacity: 0, scale: 0.9 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="absolute inset-0 flex flex-col items-center justify-center gap-4 rounded-3xl border border-white/10 bg-zinc-950/70 backdrop-blur-xl p-8 text-center"
-          >
-            <motion.div animate={{ rotate: [0, -10, 10, -6, 0] }} transition={{ duration: 1.2, delay: 0.2 }}>
-              <PartyPopper className="w-14 h-14 text-fuchsia-300" />
-            </motion.div>
-            <h2 className="text-2xl font-black tracking-tight text-white">You&apos;ve dug through the whole crate</h2>
-            <p className="text-sm text-zinc-400">
-              Every track has either landed in <span className="text-white font-medium">{playlist.name}</span> or been skipped.
-              {(stats.added > 0 || stats.skipped > 0) && <> This session: {stats.added} added, {stats.skipped} skipped.</>}
-            </p>
-            <div className="mt-2 flex flex-col sm:flex-row gap-2 w-full">
-              <button
-                onClick={restart}
-                disabled={restarting}
-                className="flex-1 inline-flex items-center justify-center gap-2 rounded-full bg-white px-5 py-2.5 text-sm font-semibold text-black hover:bg-zinc-200 transition-colors disabled:opacity-60"
-              >
-                {restarting ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />}
-                Restart
-              </button>
-              <button
-                onClick={onChangePlaylist}
-                className="flex-1 inline-flex items-center justify-center gap-2 rounded-full border border-zinc-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-zinc-900 transition-colors"
-              >
-                <Layers className="w-4 h-4" />
-                Other playlist
-              </button>
-            </div>
-            <p className="text-xs text-zinc-600">Restart brings back the tracks you skipped for this playlist.</p>
-          </motion.div>
-        ) : loading && queue.length === 0 ? (
+        {showEmpty ? null : loading && queue.length === 0 ? (
           <div className="absolute inset-0 rounded-3xl border border-white/10 bg-zinc-900/40 animate-pulse flex items-center justify-center">
             <Loader2 className="w-8 h-8 text-zinc-500 animate-spin" />
           </div>
@@ -443,6 +414,36 @@ export function SwipeDeck({ playlist, autoStart, onCountChange, onChangePlaylist
           )}
         </AnimatePresence>
       </div>
+
+      {/* End of deck */}
+      <Dialog open={showEmpty} onOpenChange={() => {}}>
+        <DialogContent showCloseButton={false} className="bg-zinc-950 border-zinc-900 text-white sm:max-w-md rounded-xl p-6">
+          <DialogHeader className="mb-4">
+            <DialogTitle className="text-xl font-semibold">You&apos;ve dug through the whole crate</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-zinc-300">
+            Every track has either landed in <span className="font-medium text-white">{playlist.name}</span> or been skipped.
+            {(stats.added > 0 || stats.skipped > 0) && <> This session: {stats.added} added, {stats.skipped} skipped.</>}
+          </p>
+          <p className="text-sm text-zinc-400 mt-2">Restart brings back the tracks you skipped for this playlist.</p>
+          <DialogFooter className="mt-6 gap-2">
+            <Button
+              onClick={onChangePlaylist}
+              variant="ghost"
+              className="text-zinc-400 hover:text-white hover:bg-zinc-900"
+            >
+              Other playlist
+            </Button>
+            <Button
+              onClick={restart}
+              disabled={restarting}
+              className="bg-white hover:bg-zinc-200 text-black font-medium"
+            >
+              {restarting ? <Loader2 className="w-5 h-5 animate-spin" /> : "Restart"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Controls */}
       {!showEmpty && (

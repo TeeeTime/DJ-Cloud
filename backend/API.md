@@ -1251,18 +1251,22 @@ Swipe-style track discovery for one playlist. **Every endpoint requires a JWT wi
 `ADMIN`, and edit permission on the playlist** (same rule as `POST /api/playlists/{id}/tracks`).
 Errors on every endpoint: `404` if the playlist doesn't exist, `403` if the caller can't edit it.
 
-Recommendations are recomputed from the playlist on every call, from three pools. All of them
+Recommendations are recomputed from the playlist on every call, from four pools. All of them
 exclude tracks already in the playlist, tracks the caller declined **for this playlist**, and tracks
 whose status isn't `READY`:
 - `DIRECT`: tracks sharing a genre with the playlist.
 - `SIBLING`: tracks carrying a *sibling* genre, meaning a genre that appears on some track next to
   one of the playlist's genres but isn't one of them.
-- `WILDCARD`: any remaining track, used only once `DIRECT` and `SIBLING` are both empty, or when the
-  playlist has no genres yet.
+- `BPM_MATCH`: tracks within 4 BPM of the playlist's average BPM, excluding anything already in the
+  `DIRECT`/`SIBLING` pools above.
+- `WILDCARD`: any remaining track, used only once the pools above are all empty, or when the
+  playlist has no genres or BPM data yet.
 
-While both `DIRECT` and `SIBLING` have candidates, a card comes from `DIRECT` about 70% of the time.
-Within a pool the pick is uniformly random. Adding a track with a new genre (via
-`POST /api/playlists/{id}/tracks`) widens the pools from the next call onwards.
+While more than one of `DIRECT`/`SIBLING`/`BPM_MATCH` has candidates, a card comes from each with
+odds proportional to its weight (`DIRECT` 55%, `SIBLING` 25%, `BPM_MATCH` 20%). Within a pool the
+pick is uniformly random. Adding a track (via `POST /api/playlists/{id}/tracks`) widens the pools
+from the next call onwards — a new genre grows `DIRECT`/`SIBLING`, a track that shifts the
+playlist's average BPM changes the `BPM_MATCH` window.
 
 ### `GET /api/dig/{playlistId}/next`
 
@@ -1280,7 +1284,7 @@ Response `200`:
 ```
 `matchedGenre` is the playlist genre the track shares (`DIRECT`) or the sibling genre that got it
 picked (`SIBLING`). `viaGenre` is set only for `SIBLING`: the playlist genre `matchedGenre` is
-related to. Both are `null` for `WILDCARD`.
+related to. Both are `null` for `BPM_MATCH` and `WILDCARD`.
 
 Response `204` (no body): every candidate has been added or declined. Restart with
 `DELETE /api/dig/{playlistId}/declines`.
