@@ -1,29 +1,17 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
-  Play, Pause, SkipForward, SkipBack, Volume, Volume1, Volume2, VolumeX,
+  Play, Pause, SkipForward, SkipBack,
   Disc3, Music2
 } from "lucide-react";
 import { Slider } from "@/components/ui/slider";
+import { VolumeControl } from "@/components/layout/volume-control";
 import { QueueStatusWidget } from "@/components/layout/queue-status";
 import { usePlayer } from "@/components/providers/player-provider";
 import { isPlayableStatus } from "@/lib/data";
 import { useCover } from "@/lib/cover-cache";
 import { usePathname } from "next/navigation";
-
-const VOLUME_STORAGE_KEY = "djcloud_volume";
-
-function loadStoredVolume(): number {
-  if (typeof window === "undefined") return 80;
-  try {
-    const saved = localStorage.getItem(VOLUME_STORAGE_KEY);
-    const parsed = saved !== null ? parseFloat(saved) : NaN;
-    return !isNaN(parsed) ? Math.max(0, Math.min(100, parsed)) : 80;
-  } catch {
-    return 80;
-  }
-}
 
 function TrackCover({ trackId, coverVersion, isPlaying, scratching }: { trackId: number; coverVersion: number; isPlaying: boolean; scratching: boolean }) {
   // Displayed at 56px — 128 keeps it sharp on high-DPI screens (and shares the cache with Overview).
@@ -70,8 +58,6 @@ export function BottomPlayer() {
 
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [volume, setVolume] = useState(loadStoredVolume);
-  const previousVolumeRef = useRef(volume > 0 ? volume : 80);
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -152,25 +138,6 @@ export function BottomPlayer() {
     };
   }, [audioRef, currentTrack]);
 
-  // Sync volume
-  useEffect(() => {
-    if (audioRef.current && typeof volume === 'number' && !isNaN(volume)) {
-      audioRef.current.volume = Math.max(0, Math.min(1, volume / 100));
-      try {
-        localStorage.setItem(VOLUME_STORAGE_KEY, volume.toString());
-      } catch {
-        // Storage may be unavailable (private browsing, blocked site data, etc.) — volume
-        // still works for this session, it just won't persist.
-      }
-    }
-  }, [volume, audioRef]);
-
-  // Remembers the last non-zero volume so the mute toggle has something to restore to,
-  // whether volume hit 0 via the icon or by dragging the slider down manually.
-  useEffect(() => {
-    if (volume > 0) previousVolumeRef.current = volume;
-  }, [volume]);
-
   const formatTime = (time: number) => {
     if (isNaN(time) || !isFinite(time)) return "0:00";
     const m = Math.floor(time / 60);
@@ -248,16 +215,13 @@ export function BottomPlayer() {
     }
   };
 
-  if (pathname === '/' || pathname === '/login' || pathname === '/register' || !currentTrack) {
+  // Crate Digger (/dig) is a standalone page with its own transport, so the bar is hidden there
+  // too — but unlike `/`, playback keeps running (the play/pause-sync effect above still applies).
+  if (pathname === '/' || pathname === '/login' || pathname === '/register' || pathname === '/dig' || !currentTrack) {
     return null;
   }
 
   const progressPercent = duration > 0 ? (currentTime / duration) * 100 : 0;
-  const safeVolume = typeof volume === 'number' && !isNaN(volume) ? volume : 80;
-
-  const toggleMute = () => {
-    setVolume(safeVolume === 0 ? previousVolumeRef.current : 0);
-  };
 
   return (
     // A fixed-width middle column (matching the old max-w-2xl cap) keeps Player Controls truly
@@ -327,44 +291,7 @@ export function BottomPlayer() {
 
       {/* Right Controls (Volume + Queue Status) */}
       <div className="flex items-center justify-end md:justify-between gap-3 md:gap-4 min-w-0 order-2 md:order-3">
-        <div 
-          className="flex items-center gap-2 md:gap-3 w-24 sm:w-28 md:w-32 group"
-          onWheel={(e) => {
-            const delta = e.deltaY > 0 ? -5 : 5;
-            let nextVol = safeVolume + delta;
-            nextVol = Math.max(0, Math.min(100, nextVol));
-            setVolume(nextVol);
-          }}
-        >
-          <button
-            type="button"
-            onClick={toggleMute}
-            aria-label={safeVolume === 0 ? "Unmute" : "Mute"}
-            className="shrink-0 cursor-pointer"
-          >
-            {safeVolume === 0 ? (
-              <VolumeX className="w-4 h-4 text-zinc-500 group-hover:text-zinc-400 transition-colors" />
-            ) : safeVolume < 33 ? (
-              <Volume className="w-4 h-4 text-zinc-500 group-hover:text-zinc-400 transition-colors" />
-            ) : safeVolume < 66 ? (
-              <Volume1 className="w-4 h-4 text-zinc-500 group-hover:text-zinc-400 transition-colors" />
-            ) : (
-              <Volume2 className="w-4 h-4 text-zinc-500 group-hover:text-zinc-400 transition-colors" />
-            )}
-          </button>
-          <Slider
-            value={[safeVolume]}
-            max={100}
-            step={1}
-            onValueChange={val => {
-              const nextVol = Array.isArray(val) ? val[0] : val;
-              if (typeof nextVol === 'number' && !isNaN(nextVol)) {
-                setVolume(nextVol);
-              }
-            }}
-            className="w-full"
-          />
-        </div>
+        <VolumeControl className="w-24 sm:w-28 md:w-32" />
         <QueueStatusWidget />
       </div>
     </div>

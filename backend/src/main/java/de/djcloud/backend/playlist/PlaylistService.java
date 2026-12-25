@@ -15,6 +15,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import de.djcloud.backend.auth.AppUserDetails;
 import de.djcloud.backend.common.PageResponse;
+import de.djcloud.backend.dig.TrackDeclineRepository;
 import de.djcloud.backend.genre.Genre;
 import de.djcloud.backend.track.Track;
 import de.djcloud.backend.track.TrackDownloadService;
@@ -42,6 +43,7 @@ public class PlaylistService {
     private final PlaylistSubscriptionRepository playlistSubscriptionRepository;
     private final PlaylistSyncRepository playlistSyncRepository;
     private final PlaylistTrackRepository playlistTrackRepository;
+    private final TrackDeclineRepository trackDeclineRepository;
     private final TrackRepository trackRepository;
     private final TrackService trackService;
     private final TrackDownloadService trackDownloadService;
@@ -215,6 +217,7 @@ public class PlaylistService {
         playlistLastViewedRepository.deleteByPlaylistId(id);
         playlistSubscriptionRepository.deleteByPlaylistId(id);
         playlistSyncRepository.deleteByPlaylistId(id);
+        trackDeclineRepository.deleteByPlaylistId(id);
         // Nothing cascades this automatically — PlaylistTrack rows aren't an owned Hibernate
         // collection on Playlist, so they'd otherwise be orphaned once the playlist itself is gone.
         playlistTrackRepository.deleteByPlaylistId(id);
@@ -436,6 +439,14 @@ public class PlaylistService {
                 });
         view.setViewedAt(Instant.now());
         playlistLastViewedRepository.save(view);
+    }
+
+    /** The playlist, if the caller may add/remove its tracks; 404/403 otherwise. Used by Crate Digger. */
+    @Transactional(readOnly = true)
+    public Playlist findEditableOrThrow(Long id, AppUserDetails caller) {
+        Playlist playlist = findOrThrow(id);
+        assertCanEditTracks(playlist, caller);
+        return playlist;
     }
 
     private boolean canEditTracks(Playlist playlist, AppUserDetails caller) {

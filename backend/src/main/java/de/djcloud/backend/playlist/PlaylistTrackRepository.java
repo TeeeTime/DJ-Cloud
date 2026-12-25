@@ -26,6 +26,10 @@ public interface PlaylistTrackRepository extends JpaRepository<PlaylistTrack, Pl
     @Query("select coalesce(max(pt.position), 0.0) from PlaylistTrack pt where pt.playlist.id = :playlistId")
     double findMaxPosition(@Param("playlistId") Long playlistId);
 
+    /** {@code null} when the playlist is empty or none of its tracks have a known BPM. */
+    @Query("select avg(pt.track.bpm) from PlaylistTrack pt where pt.playlist.id = :playlistId and pt.track.bpm > 0")
+    Double findAverageBpm(@Param("playlistId") Long playlistId);
+
     /** Batched per-playlist track counts, for a listing of many playlists at once (avoids N+1). */
     @Query("select pt.playlist.id as playlistId, count(pt) as trackCount from PlaylistTrack pt "
             + "where pt.playlist.id in :playlistIds group by pt.playlist.id")

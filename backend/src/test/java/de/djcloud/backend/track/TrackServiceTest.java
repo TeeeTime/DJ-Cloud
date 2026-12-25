@@ -31,6 +31,7 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
 import de.djcloud.backend.artist.ArtistRepository;
+import de.djcloud.backend.dig.TrackDeclineRepository;
 import de.djcloud.backend.genre.GenreRepository;
 import de.djcloud.backend.playlist.PlaylistTrackRepository;
 
@@ -44,7 +45,7 @@ class TrackServiceTest {
     private final TrackAnalysisQueue trackAnalysisQueue = mock(TrackAnalysisQueue.class);
     private final TrackService trackService = new TrackService(trackRepository, mock(ArtistRepository.class),
             mock(GenreRepository.class), trackStorageService, audioMetadataWriter,
-            mock(PlaylistTrackRepository.class), trackAnalysisQueue);
+            mock(PlaylistTrackRepository.class), mock(TrackDeclineRepository.class), trackAnalysisQueue);
 
     @Test
     void reanalyze_requeuesTheTrackRegardlessOfItsCurrentStatus() {
