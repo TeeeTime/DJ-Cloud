@@ -96,6 +96,33 @@ function toSquareCoverSource(img: HTMLImageElement): TexImageSource {
   return canvas;
 }
 
+// Readable-text fix for issue #77: a bright cover needs darker surfaces and lighter muted text
+// than a dark one does, so every "stay legible over the ambient glow" rule in client-layout.tsx
+// reads this instead of being tuned once for whatever cover happened to be playing at the time.
+const AMBIENT_TEXT_BOOST_PROPERTY = "--ambient-text-boost";
+
+/**
+ * Perceptual brightness (0 dark..1 bright, ITU-R BT.601 luma) of whatever Kawarp is currently
+ * warping, downsampled to a single pixel — cheap, and close enough since blurring preserves
+ * overall brightness. Source is always same-origin (a local canvas, or a blob: URL from
+ * useCover's authenticated fetch), so reading it back never hits a tainted-canvas error.
+ */
+function sampleBrightness(source: CanvasImageSource): number {
+  const canvas = document.createElement("canvas");
+  canvas.width = 1;
+  canvas.height = 1;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return 0.4;
+  ctx.drawImage(source, 0, 0, 1, 1);
+  const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+}
+
+function applyTextBoost(source: CanvasImageSource | null) {
+  const boost = source ? sampleBrightness(source) : 0;
+  document.documentElement.style.setProperty(AMBIENT_TEXT_BOOST_PROPERTY, boost.toFixed(3));
+}
+
 function sizeCanvasToContainer(canvas: HTMLCanvasElement, container: HTMLElement) {
   const rect = container.getBoundingClientRect();
   const cssWidth = Math.max(1, rect.width);
@@ -438,6 +465,7 @@ function AmbientShaderLayer({
         const isInitial = !hasLoadedOnceRef.current;
         lastAppliedSourceRef.current = "black";
         kawarp.loadGradient(BLACK_PALETTE, 135);
+        applyTextBoost(null);
         notifySourceApplied(isInitial);
       }
       return;
@@ -453,6 +481,7 @@ function AmbientShaderLayer({
       const isInitial = !hasLoadedOnceRef.current;
       lastAppliedSourceRef.current = sourceKey;
       kawarpRef.current.loadImageElement(generated.canvas);
+      applyTextBoost(generated.canvas);
       notifySourceApplied(isInitial);
     };
 
@@ -489,7 +518,11 @@ function AmbientShaderLayer({
       if (cancelled || !kawarpRef.current || !img.naturalWidth || !img.naturalHeight) return;
       const isInitial = !hasLoadedOnceRef.current;
       lastAppliedSourceRef.current = sourceKey;
-      kawarpRef.current.loadImageElement(toSquareCoverSource(img));
+      const squared = toSquareCoverSource(img);
+      kawarpRef.current.loadImageElement(squared);
+      // toSquareCoverSource only ever returns the image itself or a canvas it drew it onto,
+      // both drawable — its TexImageSource return type is just WebGL's wider upload contract.
+      applyTextBoost(squared as HTMLImageElement | HTMLCanvasElement);
       notifySourceApplied(isInitial);
     };
     img.onerror = () => {
