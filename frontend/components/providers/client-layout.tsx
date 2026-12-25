@@ -65,22 +65,28 @@ function PlayerLayout({ children }: { children: React.ReactNode }) {
            layer, so every blurred surface would have to be re-blurred on every frame — and
            since that layer is already heavily blurred, blurring it again changes almost nothing
            visually. Nothing scrolls underneath these surfaces either (each view's scroll
-           container is a sibling of its header, not behind it). */
+           container is a sibling of its header, not behind it).
+
+           Every surface's darkness is the same base alpha plus one shared boost term
+           (--ambient-text-boost, 0..1 — set in ambient-background.tsx from the current ambient
+           image's actual brightness), instead of each panel having its own unrelated hand-tuned
+           number: a bright cover darkens all of them together by the same amount, on top of
+           whatever contrast each surface already needed at its base. */
         .ambient-active .ambient-surface-page {
           background-color: transparent !important;
         }
         .ambient-active .ambient-surface-sidebar {
-          background-color: rgba(0, 0, 0, 0.55) !important;
+          background-color: rgba(0, 0, 0, calc(0.55 + var(--ambient-text-boost, 0) * 0.25)) !important;
           backdrop-filter: none !important;
           border-color: rgba(39, 39, 42, 0.5) !important;
         }
         .ambient-active .ambient-surface-player {
-          background-color: rgba(0, 0, 0, 0.75) !important;
+          background-color: rgba(0, 0, 0, calc(0.75 + var(--ambient-text-boost, 0) * 0.25)) !important;
           backdrop-filter: none !important;
           border-color: rgba(39, 39, 42, 0.6) !important;
         }
         .ambient-active .ambient-surface-header {
-          background-color: rgba(0, 0, 0, 0.35) !important;
+          background-color: rgba(0, 0, 0, calc(0.35 + var(--ambient-text-boost, 0) * 0.25)) !important;
           backdrop-filter: none !important;
           border-color: rgba(39, 39, 42, 0.5) !important;
         }
@@ -88,14 +94,28 @@ function PlayerLayout({ children }: { children: React.ReactNode }) {
           background-color: transparent !important;
         }
         .ambient-active .ambient-surface-card {
-          background-color: rgba(0, 0, 0, 0.35) !important;
+          background-color: rgba(0, 0, 0, calc(0.35 + var(--ambient-text-boost, 0) * 0.25)) !important;
           backdrop-filter: none !important;
           border-color: rgba(39, 39, 42, 0.45) !important;
         }
         .ambient-active [data-slot="card"] {
-          background-color: rgba(0, 0, 0, 0.35) !important;
+          background-color: rgba(0, 0, 0, calc(0.35 + var(--ambient-text-boost, 0) * 0.25)) !important;
           backdrop-filter: none !important;
           transition: background-color 700ms ease;
+        }
+
+        /* Muted/secondary text (zinc-400/500/600, used all over the app for labels, captions,
+           and empty-state copy) brightens toward white as the ambient image gets lighter, so it
+           stays readable over a bright cover instead of only ever being tuned for dark ones.
+           Scoped to .ambient-active so it's a no-op with ambient mode off. */
+        .ambient-active .text-zinc-400 {
+          color: color-mix(in srgb, #a1a1aa, white calc(var(--ambient-text-boost, 0) * 55%)) !important;
+        }
+        .ambient-active .text-zinc-500 {
+          color: color-mix(in srgb, #71717a, white calc(var(--ambient-text-boost, 0) * 65%)) !important;
+        }
+        .ambient-active .text-zinc-600 {
+          color: color-mix(in srgb, #52525b, white calc(var(--ambient-text-boost, 0) * 75%)) !important;
         }
       `}} />
       
