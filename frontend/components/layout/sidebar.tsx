@@ -85,7 +85,7 @@ export function Sidebar({ isMobile = false, onNavigate }: { isMobile?: boolean; 
           {canCreatePlaylist && (
             <Link href="/dig" onClick={() => onNavigate?.()}>
               <button
-                className="w-full flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-md transition-colors text-white hover:bg-zinc-900/50 group"
+                className={`w-full flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-md transition-colors group ${pathname === '/dig' ? 'bg-zinc-900 text-white' : 'text-zinc-400 hover:bg-zinc-900/50 hover:text-white'}`}
               >
                 <span className="relative inline-flex h-4 w-4 shrink-0">
                   <Layers className="absolute inset-0 h-4 w-4 transition-opacity duration-300 group-hover:opacity-0" />
