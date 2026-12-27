@@ -117,6 +117,16 @@ function PlayerLayout({ children }: { children: React.ReactNode }) {
         .ambient-active .text-zinc-600 {
           color: color-mix(in srgb, #52525b, white calc(var(--ambient-text-boost, 0) * 75%)) !important;
         }
+
+        /* Outline-only pills (e.g. the playlist Solo/Collaborative badge) vanish over a bright
+           cover, so in ambient mode they take the same solid look as the genre badges
+           (text-zinc-300 / border-zinc-700 / bg-zinc-800). Declared after the text-zinc rules
+           above so it wins over their equal-specificity color. */
+        .ambient-active .ambient-badge {
+          color: #d4d4d8 !important;
+          border-color: #3f3f46 !important;
+          background-color: #27272a !important;
+        }
       `}} />
       
       {children}
