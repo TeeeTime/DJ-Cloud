@@ -475,12 +475,6 @@ export function SwipeDeck({ playlist, autoStart, onCountChange, onChangePlaylist
           iconClassName="text-zinc-400 group-hover:text-white"
         />
       )}
-
-      {!showEmpty && (
-        <p className="hidden md:block text-xs text-zinc-600">
-          ← skip · → add · Z undo · J/L ±15s · drag the top bar to scrub · Space play/pause · M mute
-        </p>
-      )}
     </div>
   );
 }
