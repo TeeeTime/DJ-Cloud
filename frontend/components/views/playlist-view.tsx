@@ -448,7 +448,7 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
                   {detail?.name ?? "Playlist"}
                 </h2>
                 {detail && (
-                  <span className="flex items-center gap-1.5 text-xs font-medium text-zinc-500 border border-zinc-800 rounded-full px-2.5 py-1">
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-zinc-500 border border-zinc-800 rounded-full px-2.5 py-1 ambient-badge">
                     {detail.isPublic ? <UsersRound className="w-3 h-3" /> : <UserRound className="w-3 h-3" />}
                     {detail.isPublic ? "Collaborative" : "Solo"}
                   </span>
